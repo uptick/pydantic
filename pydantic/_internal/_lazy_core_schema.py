@@ -152,8 +152,11 @@ def generate_model_schema(cls: type[BaseModel]) -> CoreSchema:
 
 def existing_core_schema(cls: type[Any]) -> CoreSchema | None:
     """Get the core schema set on `cls` itself, or `None` if it isn't available and has to be generated in place."""
+    from ._deferred_build import build, is_deferred
     from ._mock_val_ser import MockCoreSchema
 
+    if is_deferred(cls):
+        build(cls)
     schema = cls.__dict__.get('__pydantic_core_schema__')
     if isinstance(schema, LazyCoreSchema):
         return schema.resolve_nested()

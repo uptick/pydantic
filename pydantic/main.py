@@ -37,6 +37,7 @@ from . import PydanticDeprecatedSince20, PydanticDeprecatedSince211
 from ._internal import (
     _config,
     _decorators,
+    _deferred_build,
     _fields,
     _forward_ref,
     _generics,
@@ -703,6 +704,9 @@ class BaseModel(metaclass=_model_construction.ModelMetaclass):
         """
         # As the rebuild lock is global (not per model class), avoid needlessly holding it if the model is
         # already complete:
+        if _deferred_build.is_deferred(cls):
+            _deferred_build.build(cls)
+
         if cls.__pydantic_complete__ and not force:
             return None
 

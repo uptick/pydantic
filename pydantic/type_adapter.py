@@ -24,6 +24,7 @@ from pydantic.main import BaseModel, IncEx
 
 from ._internal import (
     _config,
+    _deferred_build,
     _generate_schema,
     _lazy_core_schema,
     _mock_val_ser,
@@ -257,6 +258,9 @@ class TypeAdapter(Generic[T]):
             _mock_val_ser.set_type_adapter_mocks(self)
             self.pydantic_complete = False
             return False
+
+        if _deferred_build.is_deferred(self._type):
+            _deferred_build.build(self._type)
 
         try:
             self._core_schema = _getattr_no_parents(self._type, '__pydantic_core_schema__')

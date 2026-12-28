@@ -23,7 +23,7 @@ from typing_extensions import (
 from ..errors import PydanticUndefinedAnnotation, PydanticUserError
 from ..plugin._schema_validator import create_schema_validator
 from ..warnings import GenericBeforeBaseModelWarning, PydanticDeprecatedSince20
-from . import _packed_fields
+from . import _deferred_build, _packed_fields
 from ._config import ConfigWrapper
 from ._decorators import DecoratorInfos, PydanticDescriptorProxy, get_attribute_from_bases, unwrap_wrapped_function
 from ._fields import (
@@ -280,6 +280,11 @@ class ModelMetaclass(ABCMeta):
 
             if config_wrapper.defer_build:
                 set_model_mocks(cls)
+            elif _deferred_build.enabled and _deferred_build.can_defer(cls):
+                set_deprecated_descriptors(cls)
+                cls.__signature__ = _model_signature
+                _packed_fields.pack_fields(cls)
+                _deferred_build.defer(cls)
             else:
                 # Any operation that requires accessing the field infos instances should be put inside
                 # `complete_model_class()`:
