@@ -8,6 +8,7 @@ use pyo3::types::{PyDict, PyList};
 use pyo3::IntoPyObjectExt;
 use serde::ser::SerializeSeq;
 
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::tools::SchemaDict;
@@ -22,7 +23,7 @@ use super::{
 pub struct ListSerializer {
     item_serializer: Arc<CombinedSerializer>,
     filter: SchemaFilter<usize>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for ListSerializer {
@@ -43,7 +44,7 @@ impl BuildSerializer for ListSerializer {
             Self {
                 item_serializer,
                 filter: SchemaFilter::from_schema(schema)?,
-                name,
+                name: name.into(),
             }
             .into(),
         ))

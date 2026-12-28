@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::build_tools::is_strict;
+use crate::common::name::Name;
 use crate::errors::ValResult;
 use crate::input::Input;
 use crate::tools::SchemaDict;
@@ -18,7 +19,7 @@ pub struct LaxOrStrictValidator {
     strict: bool,
     lax_validator: Arc<CombinedValidator>,
     strict_validator: Arc<CombinedValidator>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for LaxOrStrictValidator {
@@ -46,7 +47,7 @@ impl BuildValidator for LaxOrStrictValidator {
             strict: is_strict(schema, config)?,
             lax_validator,
             strict_validator,
-            name,
+            name: name.into(),
         })
         .into())
     }

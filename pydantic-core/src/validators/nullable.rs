@@ -4,6 +4,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::common::name::Name;
 use crate::errors::ValResult;
 use crate::input::Input;
 use crate::tools::SchemaDict;
@@ -14,7 +15,7 @@ use super::{BuildValidator, CombinedValidator, DefinitionsBuilder, Validator, bu
 #[derive(Debug)]
 pub struct NullableValidator {
     validator: Arc<CombinedValidator>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for NullableValidator {
@@ -28,7 +29,11 @@ impl BuildValidator for NullableValidator {
         let schema = schema.get_as_req(intern!(schema.py(), "schema"))?;
         let validator = build_validator(&schema, config, definitions)?;
         let name = format!("{}[{}]", Self::EXPECTED_TYPE, validator.get_name());
-        Ok(CombinedValidator::Nullable(Self { validator, name }).into())
+        Ok(CombinedValidator::Nullable(Self {
+            validator,
+            name: name.into(),
+        })
+        .into())
     }
 }
 

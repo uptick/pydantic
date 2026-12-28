@@ -62,10 +62,7 @@ impl BuildSerializer for TypedDictSerializer {
             let required = field_info.get_as(intern!(py, "required"))?.unwrap_or(total);
 
             if field_info.get_as(intern!(py, "serialization_exclude"))? == Some(true) {
-                fields.insert(
-                    key.clone_ref(py),
-                    SerField::new(key, None, None, required, serialize_by_alias, None),
-                );
+                fields.insert(SerField::new(key, None, None, required, serialize_by_alias, None));
             } else {
                 let alias = field_info.get_as(intern!(py, "serialization_alias"))?;
                 let serialization_exclude_if: Option<Py<PyAny>> =
@@ -73,17 +70,14 @@ impl BuildSerializer for TypedDictSerializer {
                 let schema = field_info.get_as_req(intern!(py, "schema"))?;
                 let serializer = CombinedSerializer::build(&schema, config, definitions)
                     .map_err(|e| py_schema_error_type!("Field `{key}`:\n  {e}"))?;
-                fields.insert(
-                    key.clone_ref(py),
-                    SerField::new(
-                        key,
-                        alias,
-                        Some(serializer),
-                        required,
-                        serialize_by_alias,
-                        serialization_exclude_if,
-                    ),
-                );
+                fields.insert(SerField::new(
+                    key,
+                    alias,
+                    Some(serializer),
+                    required,
+                    serialize_by_alias,
+                    serialization_exclude_if,
+                ));
             }
         }
 
@@ -92,9 +86,9 @@ impl BuildSerializer for TypedDictSerializer {
         let computed_fields = ComputedFields::new(schema, config, definitions)?;
 
         Ok(Arc::new(
-            Self {
+            Box::new(Self {
                 serializer: GeneralFieldsSerializer::new(fields, fields_mode, extra_serializer, computed_fields),
-            }
+            })
             .into(),
         ))
     }

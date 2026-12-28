@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
 
 use crate::build_tools::py_schema_err;
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ValError, ValResult};
 use crate::input::Input;
 use crate::tools::SchemaDict;
@@ -15,7 +16,7 @@ use super::{BuildValidator, CombinedValidator, DefinitionsBuilder, ValidationSta
 pub struct IsInstanceValidator {
     class: Py<PyAny>,
     class_repr: String,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for IsInstanceValidator {
@@ -41,7 +42,7 @@ impl BuildValidator for IsInstanceValidator {
         Ok(CombinedValidator::IsInstance(Self {
             class: class.into(),
             class_repr,
-            name,
+            name: name.into(),
         })
         .into())
     }

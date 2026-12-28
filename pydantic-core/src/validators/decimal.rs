@@ -86,7 +86,7 @@ impl BuildValidator for DecimalValidator {
             ));
         }
 
-        Ok(CombinedValidator::Decimal(Self {
+        Ok(CombinedValidator::Decimal(Box::new(Self {
             strict: is_strict(schema, config)?,
             allow_inf_nan,
             check_digits: decimal_places.is_some() || max_digits.is_some(),
@@ -97,7 +97,7 @@ impl BuildValidator for DecimalValidator {
             ge: validate_as_decimal(py, schema, intern!(py, "ge"))?,
             gt: validate_as_decimal(py, schema, intern!(py, "gt"))?,
             max_digits,
-        })
+        }))
         .into())
     }
 }

@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::build_tools::{ExtraBehavior, py_schema_error_type};
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::serializers::errors::unwrap_ser_error;
@@ -47,10 +48,7 @@ impl BuildSerializer for DataclassArgsBuilder {
 
             if !field_info.get_as(intern!(py, "init_only"))?.unwrap_or(false) {
                 if field_info.get_as(intern!(py, "serialization_exclude"))? == Some(true) {
-                    fields.insert(
-                        key.clone_ref(py),
-                        SerField::new(key, None, None, true, serialize_by_alias, None),
-                    );
+                    fields.insert(SerField::new(key, None, None, true, serialize_by_alias, None));
                 } else {
                     let schema = field_info.get_as_req(intern!(py, "schema"))?;
                     let serializer = CombinedSerializer::build(&schema, config, definitions)
@@ -59,23 +57,26 @@ impl BuildSerializer for DataclassArgsBuilder {
                     let alias = field_info.get_as(intern!(py, "serialization_alias"))?;
                     let serialization_exclude_if: Option<Py<PyAny>> =
                         field_info.get_as(intern!(py, "serialization_exclude_if"))?;
-                    fields.insert(
-                        key.clone_ref(py),
-                        SerField::new(
-                            key,
-                            alias,
-                            Some(serializer),
-                            true,
-                            serialize_by_alias,
-                            serialization_exclude_if,
-                        ),
-                    );
+                    fields.insert(SerField::new(
+                        key,
+                        alias,
+                        Some(serializer),
+                        true,
+                        serialize_by_alias,
+                        serialization_exclude_if,
+                    ));
                 }
             }
         }
         let computed_fields = ComputedFields::new(schema, config, definitions)?;
 
-        Ok(CombinedSerializer::Fields(GeneralFieldsSerializer::new(fields, fields_mode, None, computed_fields)).into())
+        Ok(CombinedSerializer::Fields(Box::new(GeneralFieldsSerializer::new(
+            fields,
+            fields_mode,
+            None,
+            computed_fields,
+        )))
+        .into())
     }
 }
 
@@ -84,7 +85,7 @@ pub struct DataclassSerializer {
     class: Py<PyType>,
     serializer: Arc<CombinedSerializer>,
     fields: Vec<Py<PyString>>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for DataclassSerializer {
@@ -110,12 +111,12 @@ impl BuildSerializer for DataclassSerializer {
             .map(|s| Ok(s.cast_into::<PyString>()?.unbind()))
             .collect::<PyResult<Vec<_>>>()?;
 
-        Ok(CombinedSerializer::Dataclass(Self {
+        Ok(CombinedSerializer::Dataclass(Box::new(Self {
             class: class.clone().unbind(),
             serializer,
             fields,
-            name: class.getattr(intern!(py, "__name__"))?.extract()?,
-        })
+            name: class.getattr(intern!(py, "__name__"))?.extract::<String>()?.into(),
+        }))
         .into())
     }
 }

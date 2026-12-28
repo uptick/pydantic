@@ -36,7 +36,7 @@ impl BuildValidator for TimeValidator {
             constraints: TimeConstraints::from_py(schema)?,
             microseconds_precision: extract_microseconds_precision(schema, config)?,
         };
-        Ok(Arc::new(s.into()))
+        Ok(Arc::new(Box::new(s).into()))
     }
 }
 

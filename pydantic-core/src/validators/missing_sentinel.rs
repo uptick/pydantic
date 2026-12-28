@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::common::missing_sentinel::get_missing_sentinel_object;
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ValError, ValResult};
 use crate::input::Input;
 use crate::tools::SchemaDict;
@@ -16,7 +17,7 @@ use super::{BuildValidator, CombinedValidator, DefinitionsBuilder, ValidationSta
 pub struct MissingSentinelValidator {
     /// The validator of the inner schema (if any). If not set, only the `MISSING` sentinel is a valid input.
     validator: Option<Arc<CombinedValidator>>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for MissingSentinelValidator {
@@ -36,7 +37,11 @@ impl BuildValidator for MissingSentinelValidator {
             }
             None => (None, Self::EXPECTED_TYPE.to_string()),
         };
-        Ok(CombinedValidator::MissingSentinel(Self { validator, name }).into())
+        Ok(CombinedValidator::MissingSentinel(Self {
+            validator,
+            name: name.into(),
+        })
+        .into())
     }
 }
 

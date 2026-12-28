@@ -32,7 +32,7 @@ impl ValidationAlias {
         match self {
             Self::Str(py_str) => SmallVec::from_buf([LookupPath {
                 first_item: PathItemString(py_str),
-                rest: Vec::new(),
+                rest: PathRest::default(),
             }]),
             Self::AliasPath(path) => SmallVec::from_buf([path]),
             Self::AliasChoices(paths) => paths,
@@ -53,13 +53,39 @@ pub(crate) struct LookupPath {
     /// All paths must start with a string key
     first_item: PathItemString,
     /// Most paths will have no extra items, though some do so we encode this here
-    rest: Vec<PathItem>,
+    rest: PathRest,
+}
+
+/// The items of a path after the first one, taking a single word if there are none.
+#[derive(Default)]
+#[allow(clippy::box_collection)]
+struct PathRest(Option<Box<Vec<PathItem>>>);
+
+impl std::ops::Deref for PathRest {
+    type Target = [PathItem];
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().map_or(&[], |items| items.as_slice())
+    }
+}
+
+impl fmt::Debug for PathRest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+impl FromIterator<PathItem> for PathRest {
+    fn from_iter<I: IntoIterator<Item = PathItem>>(iter: I) -> Self {
+        let items: Vec<PathItem> = iter.into_iter().collect();
+        Self((!items.is_empty()).then(|| Box::new(items)))
+    }
 }
 
 impl fmt::Display for LookupPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{first_key}", first_key = self.first_item)?;
-        for item in &self.rest {
+        for item in self.rest.iter() {
             write!(f, ".{item}")?;
         }
         Ok(())
@@ -165,7 +191,7 @@ impl LookupPath {
         };
 
         // iterate over the path and plug each value into the value from the last step
-        for loc in &self.rest {
+        for loc in self.rest.iter() {
             value = match nested_lookup(value, loc)? {
                 Some(v) => v,
                 None => return Ok(None),
@@ -375,17 +401,24 @@ impl PathItemString {
 #[allow(clippy::struct_field_names)]
 pub struct LookupPathCollection {
     pub by_name: LookupPath,
-    pub by_alias: SmallVec<[LookupPath; 1]>,
+    pub by_alias: Box<[LookupPath]>,
 }
 
 impl LookupPathCollection {
     pub fn new(validation_alias: Option<ValidationAlias>, field_name: PyBackedStr) -> PyResult<Self> {
         let by_name = LookupPath {
             first_item: PathItemString(field_name),
-            rest: Vec::new(),
+            rest: PathRest::default(),
         };
-        let by_alias = validation_alias.map(ValidationAlias::into_paths).unwrap_or_default();
+        let by_alias = validation_alias
+            .map(|alias| alias.into_paths().into_vec().into_boxed_slice())
+            .unwrap_or_default();
         Ok(Self { by_name, by_alias })
+    }
+
+    /// The name of the field.
+    pub fn name(&self) -> &PyBackedStr {
+        &self.by_name.first_item.0
     }
 
     /// Returns the lookup paths to use based on the provided `lookup_type`. At least one path will always be returned.

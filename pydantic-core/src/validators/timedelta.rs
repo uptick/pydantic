@@ -68,7 +68,7 @@ impl BuildValidator for TimeDeltaValidator {
             gt: get_constraint(schema, intern!(py, "gt"))?,
         };
 
-        Ok(CombinedValidator::Timedelta(Self {
+        Ok(CombinedValidator::Timedelta(Box::new(Self {
             strict: is_strict(schema, config)?,
             constraints: (constraints.multiple_of.is_some()
                 || constraints.le.is_some()
@@ -77,7 +77,7 @@ impl BuildValidator for TimeDeltaValidator {
                 || constraints.gt.is_some())
             .then_some(constraints),
             microseconds_precision: extract_microseconds_precision(schema, config)?,
-        })
+        }))
         .into())
     }
 }

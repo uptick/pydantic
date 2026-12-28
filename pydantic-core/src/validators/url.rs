@@ -13,6 +13,7 @@ use url::{ParseError, SyntaxViolation, Url};
 
 use crate::build_tools::schema_or_config;
 use crate::build_tools::{is_strict, py_schema_err};
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ErrorTypeDefaults, ValError, ValResult};
 use crate::input::Input;
 use crate::input::ValidationMatch;
@@ -36,7 +37,7 @@ pub struct UrlValidator {
     default_host: Option<String>,
     default_port: Option<u16>,
     default_path: Option<String>,
-    name: String,
+    name: Name,
     preserve_empty_path: bool,
 }
 
@@ -49,7 +50,7 @@ static SIMPLE_URL_VALIDATOR: LazyLock<Arc<CombinedValidator>> = LazyLock::new(||
         default_host: None,
         default_port: None,
         default_path: None,
-        name: "url".to_string(),
+        name: "url".to_string().into(),
         preserve_empty_path: false,
     })))
 });
@@ -63,7 +64,7 @@ static SIMPLE_URL_VALIDATOR_STRICT: LazyLock<Arc<CombinedValidator>> = LazyLock:
         default_host: None,
         default_port: None,
         default_path: None,
-        name: "url".to_string(),
+        name: "url".to_string().into(),
         preserve_empty_path: false,
     })))
 });
@@ -77,7 +78,7 @@ static SIMPLE_URL_VALIDATOR_PRESERVE_EMPTY_PATH: LazyLock<Arc<CombinedValidator>
         default_host: None,
         default_port: None,
         default_path: None,
-        name: "url".to_string(),
+        name: "url".to_string().into(),
         preserve_empty_path: true,
     })))
 });
@@ -91,7 +92,7 @@ static SIMPLE_URL_VALIDATOR_STRICT_PRESERVE_EMPTY_PATH: LazyLock<Arc<CombinedVal
         default_host: None,
         default_port: None,
         default_path: None,
-        name: "url".to_string(),
+        name: "url".to_string().into(),
         preserve_empty_path: true,
     })))
 });
@@ -124,7 +125,7 @@ impl BuildValidator for UrlValidator {
             default_port: schema.get_as(intern!(schema.py(), "default_port"))?,
             default_path: schema.get_as(intern!(schema.py(), "default_path"))?,
             allowed_schemes,
-            name,
+            name: name.into(),
             preserve_empty_path: get_preserve_empty_path(schema, config)?,
         };
 
@@ -290,7 +291,7 @@ pub struct MultiHostUrlValidator {
     default_host: Option<String>,
     default_port: Option<u16>,
     default_path: Option<String>,
-    name: String,
+    name: Name,
     preserve_empty_path: bool,
 }
 
@@ -303,7 +304,7 @@ static SIMPLE_MULTI_HOST_URL_VALIDATOR: LazyLock<Arc<CombinedValidator>> = LazyL
         default_host: None,
         default_port: None,
         default_path: None,
-        name: "multi-host-url".to_string(),
+        name: "multi-host-url".to_string().into(),
         preserve_empty_path: false,
     })))
 });
@@ -317,7 +318,7 @@ static SIMPLE_MULTI_HOST_URL_VALIDATOR_STRICT: LazyLock<Arc<CombinedValidator>> 
         default_host: None,
         default_port: None,
         default_path: None,
-        name: "multi-host-url".to_string(),
+        name: "multi-host-url".to_string().into(),
         preserve_empty_path: false,
     })))
 });
@@ -331,7 +332,7 @@ static SIMPLE_MULTI_HOST_URL_VALIDATOR_PRESERVE_EMPTY_PATH: LazyLock<Arc<Combine
         default_host: None,
         default_port: None,
         default_path: None,
-        name: "multi-host-url".to_string(),
+        name: "multi-host-url".to_string().into(),
         preserve_empty_path: true,
     })))
 });
@@ -346,7 +347,7 @@ static SIMPLE_MULTI_HOST_URL_VALIDATOR_STRICT_PRESERVE_EMPTY_PATH: LazyLock<Arc<
             default_host: None,
             default_port: None,
             default_path: None,
-            name: "multi-host-url".to_string(),
+            name: "multi-host-url".to_string().into(),
             preserve_empty_path: true,
         })))
     });
@@ -376,7 +377,7 @@ impl BuildValidator for MultiHostUrlValidator {
             default_host,
             default_port: schema.get_as(intern!(schema.py(), "default_port"))?,
             default_path: schema.get_as(intern!(schema.py(), "default_path"))?,
-            name,
+            name: name.into(),
             preserve_empty_path: get_preserve_empty_path(schema, config)?,
         };
 

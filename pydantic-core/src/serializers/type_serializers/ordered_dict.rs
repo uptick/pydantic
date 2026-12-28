@@ -8,6 +8,7 @@ use pyo3::types::{PyDict, PyMapping};
 use pyo3::IntoPyObjectExt;
 use serde::ser::SerializeMap;
 
+use crate::common::name::Name;
 use crate::common::ordered_dict::get_ordered_dict_type;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
@@ -26,7 +27,7 @@ pub struct OrderedDictSerializer {
     value_serializer: Arc<CombinedSerializer>,
     // isize because we look up include exclude via `.hash()` which returns an isize
     filter: SchemaFilter<isize>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for OrderedDictSerializer {
@@ -60,12 +61,12 @@ impl BuildSerializer for OrderedDictSerializer {
             key_serializer.get_name(),
             value_serializer.get_name()
         );
-        Ok(CombinedSerializer::OrderedDict(Self {
+        Ok(CombinedSerializer::OrderedDict(Box::new(Self {
             key_serializer,
             value_serializer,
             filter,
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }

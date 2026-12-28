@@ -15,6 +15,7 @@ use super::{
 use crate::PydanticUndefinedType;
 use crate::build_tools::py_schema_err;
 use crate::build_tools::schema_or_config_same;
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ErrorTypeDefaults, ValError, ValResult};
 use crate::input::{Input, input_as_python_instance, py_error_on_minusone};
 use crate::tools::{ROOT_FIELD, SchemaDict, py_err, root_field_py_str};
@@ -55,14 +56,21 @@ pub struct ModelValidator {
     revalidate: Revalidate,
     validator: Arc<CombinedValidator>,
     class: Py<PyType>,
-    generic_origin: Option<Py<PyType>>,
-    post_init: Option<Py<PyString>>,
+    /// `None` if there is nothing to store, which is the case for most models.
+    optional: Option<Box<ModelOptional>>,
     frozen: bool,
     custom_init: bool,
     root_model: bool,
-    undefined: Py<PyAny>,
-    name: String,
+    name: Name,
 }
+
+#[derive(Debug)]
+struct ModelOptional {
+    generic_origin: Option<Py<PyType>>,
+    post_init: Option<Py<PyString>>,
+}
+
+impl_py_gc_traverse!(ModelOptional { generic_origin });
 
 impl BuildValidator for ModelValidator {
     const EXPECTED_TYPE: &'static str = "model";
@@ -78,9 +86,10 @@ impl BuildValidator for ModelValidator {
 
         let class: Bound<'_, PyType> = schema.get_as_req(intern!(py, "cls"))?;
         let generic_origin: Option<Bound<'_, PyType>> = schema.get_as(intern!(py, "generic_origin"))?;
+        let post_init: Option<Py<PyString>> = schema.get_as(intern!(py, "post_init"))?;
         let sub_schema = schema.get_as_req(intern!(py, "schema"))?;
         let validator = build_validator(&sub_schema, config.as_ref(), definitions)?;
-        let name = class.getattr(intern!(py, "__name__"))?.extract()?;
+        let name = class.getattr(intern!(py, "__name__"))?.extract::<String>()?.into();
 
         Ok(CombinedValidator::Model(Self {
             revalidate: Revalidate::from_str(
@@ -95,12 +104,15 @@ impl BuildValidator for ModelValidator {
             )?,
             validator,
             class: class.into(),
-            generic_origin: generic_origin.map(std::convert::Into::into),
-            post_init: schema.get_as(intern!(py, "post_init"))?,
+            optional: (generic_origin.is_some() || post_init.is_some()).then(|| {
+                Box::new(ModelOptional {
+                    generic_origin: generic_origin.map(Bound::unbind),
+                    post_init,
+                })
+            }),
             frozen: schema.get_as(intern!(py, "frozen"))?.unwrap_or(false),
             custom_init: schema.get_as(intern!(py, "custom_init"))?.unwrap_or(false),
             root_model: schema.get_as(intern!(py, "root_model"))?.unwrap_or(false),
-            undefined: PydanticUndefinedType::get(py).clone_ref(schema.py()).into_any(),
             // Get the class's `__name__`, not using `class.qualname()`
             name,
         })
@@ -110,7 +122,7 @@ impl BuildValidator for ModelValidator {
 
 impl_py_gc_traverse!(ModelValidator {
     class,
-    generic_origin,
+    optional,
     validator
 });
 
@@ -127,7 +139,11 @@ impl Validator for ModelValidator {
         }
 
         let class = self.class.bind(py);
-        let generic_origin_class = self.generic_origin.as_ref().map(|go| go.bind(py));
+        let generic_origin_class = self
+            .optional
+            .as_ref()
+            .and_then(|optional| optional.generic_origin.as_ref())
+            .map(|go| go.bind(py));
 
         // if we're in strict mode, we require an exact instance of the class (from python, with JSON an object is ok)
         // if we're not in strict mode, instances subclasses are okay, as well as dicts, mappings, from attributes etc.
@@ -285,7 +301,10 @@ impl ModelValidator {
             let state = &mut state.scoped_set_field_name(Some(root_field.clone()));
             let output = self.validator.validate(py, input, state)?;
 
-            let fields_set = if input.as_python().is_some_and(|py_input| py_input.is(&self.undefined)) {
+            let fields_set = if input
+                .as_python()
+                .is_some_and(|py_input| py_input.is(PydanticUndefinedType::get(py)))
+            {
                 PySet::empty(py)?
             } else {
                 PySet::new(py, [root_field])?
@@ -328,7 +347,10 @@ impl ModelValidator {
             let output = self.validator.validate(py, input, state)?;
             instance = create_class(self.class.bind(py))?;
 
-            let fields_set = if input.as_python().is_some_and(|py_input| py_input.is(&self.undefined)) {
+            let fields_set = if input
+                .as_python()
+                .is_some_and(|py_input| py_input.is(PydanticUndefinedType::get(py)))
+            {
                 PySet::empty(py)?
             } else {
                 PySet::new(py, [root_field])?
@@ -352,7 +374,7 @@ impl ModelValidator {
         input: &(impl Input<'py> + ?Sized),
         extra: &Extra<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
-        if let Some(ref post_init) = self.post_init {
+        if let Some(post_init) = self.optional.as_ref().and_then(|optional| optional.post_init.as_ref()) {
             instance
                 .call_method1(post_init.bind(py), (extra.context,))
                 .map_err(|e| convert_err(py, e, input))?;

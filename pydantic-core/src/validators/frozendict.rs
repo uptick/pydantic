@@ -6,6 +6,7 @@ use pyo3::types::PyDict;
 
 use crate::build_tools::{is_strict, py_schema_err};
 use crate::common::frozendict::{FROZENDICT_AVAILABLE, new_frozendict};
+use crate::common::name::Name;
 use crate::errors::{LocItem, ValError, ValLineError, ValResult};
 use crate::input::BorrowInput;
 use crate::input::ConsumeIterator;
@@ -25,7 +26,7 @@ pub struct FrozenDictValidator {
     min_length: Option<usize>,
     max_length: Option<usize>,
     fail_fast: bool,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for FrozenDictValidator {
@@ -54,15 +55,15 @@ impl BuildValidator for FrozenDictValidator {
             key_validator.get_name(),
             value_validator.get_name()
         );
-        Ok(CombinedValidator::FrozenDict(Self {
+        Ok(CombinedValidator::FrozenDict(Box::new(Self {
             strict: is_strict(schema, config)?,
             key_validator,
             value_validator,
             min_length: schema.get_as(intern!(py, "min_length"))?,
             max_length: schema.get_as(intern!(py, "max_length"))?,
             fail_fast: schema.get_as(intern!(py, "fail_fast"))?.unwrap_or(false),
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }

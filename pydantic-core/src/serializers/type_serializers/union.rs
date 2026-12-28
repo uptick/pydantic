@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 
 use crate::build_tools::py_schema_err;
+use crate::common::name::Name;
 use crate::common::union::{Discriminator, SMALL_UNION_THRESHOLD};
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::PydanticSerializationUnexpectedValue;
@@ -23,7 +24,7 @@ use super::{
 #[derive(Debug)]
 pub struct UnionSerializer {
     choices: UnionChoices,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for UnionSerializer {
@@ -60,7 +61,7 @@ impl BuildSerializer for UnionSerializer {
 
         Ok(CombinedSerializer::Union(Self {
             choices,
-            name: format!("Union[{descr}]"),
+            name: format!("Union[{descr}]").into(),
         })
         .into())
     }
@@ -118,7 +119,7 @@ pub struct TaggedUnionSerializer {
     discriminator: Box<Discriminator>,
     lookup: PyHashTable<usize>,
     choices: UnionChoices,
-    name: OnceLock<String>,
+    name: OnceLock<Name>,
 }
 
 impl BuildSerializer for TaggedUnionSerializer {
@@ -151,12 +152,12 @@ impl BuildSerializer for TaggedUnionSerializer {
             FromChoicesOutput::Multiple(m) => m,
         };
 
-        Ok(CombinedSerializer::TaggedUnion(Self {
+        Ok(CombinedSerializer::TaggedUnion(Box::new(Self {
             discriminator: Box::new(discriminator),
             lookup,
             choices,
             name: OnceLock::new(),
-        })
+        }))
         .into())
     }
 }
@@ -225,7 +226,7 @@ impl TypeSerializer for TaggedUnionSerializer {
                 descr.push_str(s.get_name());
             }
             descr.push(']');
-            descr
+            descr.into()
         })
     }
 

@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use crate::build_tools::py_schema_err;
+use crate::common::name::Name;
 use crate::errors::ValResult;
 use crate::input::Input;
 use crate::tools::SchemaDict;
@@ -15,7 +16,7 @@ use super::{BuildValidator, CombinedValidator, DefinitionsBuilder, Validator, bu
 #[derive(Debug)]
 pub struct ChainValidator {
     steps: Vec<Arc<CombinedValidator>>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for ChainValidator {
@@ -46,7 +47,7 @@ impl BuildValidator for ChainValidator {
 
                 Ok(CombinedValidator::Chain(Self {
                     steps,
-                    name: format!("{}[{descr}]", Self::EXPECTED_TYPE),
+                    name: format!("{}[{descr}]", Self::EXPECTED_TYPE).into(),
                 })
                 .into())
             }

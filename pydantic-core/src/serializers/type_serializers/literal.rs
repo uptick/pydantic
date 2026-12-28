@@ -10,6 +10,7 @@ use pyo3::IntoPyObjectExt;
 use serde::Serialize;
 
 use crate::build_tools::py_schema_err;
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::tools::SchemaDict;
@@ -24,7 +25,7 @@ pub struct LiteralSerializer {
     expected_int: Box<AHashSet<i64>>,
     expected_str: Box<AHashSet<String>>,
     expected_py: Option<Py<PyList>>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for LiteralSerializer {
@@ -66,7 +67,7 @@ impl BuildSerializer for LiteralSerializer {
                     true => None,
                     false => Some(expected_py.into()),
                 },
-                name: format!("{}[{}]", Self::EXPECTED_TYPE, repr_args.join(",")),
+                name: format!("{}[{}]", Self::EXPECTED_TYPE, repr_args.join(",")).into(),
             }
             .into(),
         ))

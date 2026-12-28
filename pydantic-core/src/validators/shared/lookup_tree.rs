@@ -5,6 +5,7 @@ use ahash::AHashMap;
 use jiter::{JsonArray, JsonObject, JsonValue};
 use smallvec::SmallVec;
 
+use crate::common::name_index::NameIndex;
 use crate::lookup_key::{LookupPath, LookupPathCollection, LookupType, PathItem, PathItemString};
 
 /// Maps JSON object keys to the lookup paths of the fields (names and aliases), so that JSON objects
@@ -14,11 +15,11 @@ use crate::lookup_key::{LookupPath, LookupPathCollection, LookupType, PathItem, 
 #[derive(Debug)]
 pub enum LookupTree {
     /// No field has an alias: each key maps to the index of the field with that name.
-    NoAliases(AHashMap<PathItemString, usize>),
+    NoAliases(NameIndex),
     /// Some fields have aliases, but none is an `AliasPath`: each key maps to the matching lookup paths.
     ///
     /// The best match for a field can be selected as keys are seen, discarding lower-priority ones.
-    Flat(FlatLookup),
+    Flat(NameIndex<LookupFieldInfo>),
     /// Some aliases are `AliasPath`s: keys map to a tree of nested object keys and array indices.
     ///
     /// All matches must be retained until the end, as a later duplicate key can replace the
@@ -32,13 +33,11 @@ impl LookupTree {
             .iter()
             .all(|field| get_field_collection(field).by_alias.is_empty())
         {
-            return Self::NoAliases(
-                fields
-                    .iter()
-                    .enumerate()
-                    .map(|(index, field)| (get_field_collection(field).by_name.first_item().clone(), index))
-                    .collect(),
-            );
+            let mut index = NameIndex::with_capacity(fields.len());
+            for field_index in 0..to_u32(fields.len()) {
+                index.insert(field_index, |i| get_field_collection(&fields[i as usize]).name());
+            }
+            return Self::NoAliases(index);
         }
         let has_nested_paths = fields.iter().any(|field| {
             get_field_collection(field)
@@ -49,7 +48,7 @@ impl LookupTree {
 
         if has_nested_paths {
             let mut roots: AHashMap<PathItemString, LookupNodeBuilder> = AHashMap::with_capacity(fields.len());
-            for_each_path(fields, get_field_collection, |path, info| {
+            for_each_path(fields, &get_field_collection, |path, info| {
                 let mut node = roots.entry(path.first_item().clone()).or_default();
                 for item in path.rest() {
                     node = match item {
@@ -72,12 +71,15 @@ impl LookupTree {
                 branch_count,
             }))
         } else {
-            let mut inner: AHashMap<PathItemString, SmallVec<[LookupFieldInfo; 1]>> =
-                AHashMap::with_capacity(fields.len());
-            for_each_path(fields, get_field_collection, |path, info| {
-                inner.entry(path.first_item().clone()).or_default().push(info);
+            let path_count = fields
+                .iter()
+                .map(|field| 1 + get_field_collection(field).by_alias.len())
+                .sum();
+            let mut index = NameIndex::with_capacity(path_count);
+            for_each_path(fields, &get_field_collection, |_, info| {
+                index.insert(info, |info| info.first_key(fields, &get_field_collection));
             });
-            Self::Flat(FlatLookup { inner })
+            Self::Flat(index)
         }
     }
 }
@@ -92,7 +94,7 @@ fn for_each_path<T>(
         f(
             &collection.by_name,
             LookupFieldInfo {
-                field_index,
+                field_index: to_u32(field_index),
                 lookup_priority: LookupFieldPriority {
                     lookup_type: if collection.by_alias.is_empty() {
                         LookupType::Both
@@ -107,10 +109,10 @@ fn for_each_path<T>(
             f(
                 path,
                 LookupFieldInfo {
-                    field_index,
+                    field_index: to_u32(field_index),
                     lookup_priority: LookupFieldPriority {
                         lookup_type: LookupType::Alias,
-                        alias_index,
+                        alias_index: to_u32(alias_index),
                     },
                 },
             );
@@ -118,15 +120,9 @@ fn for_each_path<T>(
     }
 }
 
-#[derive(Debug)]
-pub struct FlatLookup {
-    inner: AHashMap<PathItemString, SmallVec<[LookupFieldInfo; 1]>>,
-}
-
-impl FlatLookup {
-    pub fn get(&self, key: &str) -> &[LookupFieldInfo] {
-        self.inner.get(key).map_or(&[], |fields| fields.as_slice())
-    }
+/// Indices are stored as `u32` to keep the lookup tables small.
+fn to_u32(index: usize) -> u32 {
+    u32::try_from(index).expect("too many fields")
 }
 
 /// The priority of a lookup path of a field, i.e. whether it is the field name or one of its aliases (and which one).
@@ -152,11 +148,11 @@ pub struct LookupFieldPriority {
     /// The index of this path within the field's aliases (e.g. `1` for `c` in `AliasChoices('b', 'c')`).
     ///
     /// Lower is higher priority. Only meaningful when `lookup_type` is `Alias`, `0` otherwise.
-    alias_index: usize,
+    alias_index: u32,
 }
 
 impl LookupFieldPriority {
-    pub fn is_higher_priority_than(&self, other: &Self) -> bool {
+    pub fn is_higher_priority_than(self, other: Self) -> bool {
         if self.lookup_type == LookupType::Name {
             false
         } else if other.lookup_type == LookupType::Name {
@@ -166,7 +162,7 @@ impl LookupFieldPriority {
         }
     }
 
-    pub fn is_maximum_priority_for_lookup_type(&self, lookup_type: LookupType) -> bool {
+    pub fn is_maximum_priority_for_lookup_type(self, lookup_type: LookupType) -> bool {
         #[expect(clippy::match_same_arms, reason = "clearer to separate invalid from name/both case")]
         match (self.lookup_type, lookup_type) {
             (LookupType::Both, _) | (LookupType::Name, LookupType::Name) => true,
@@ -189,7 +185,7 @@ pub struct LookupFieldInfo {
     ///     a: int
     ///     b: int = Field(alias='c')
     /// ```
-    pub field_index: usize,
+    pub field_index: u32,
     /// The priority of this path among the field's other lookup paths.
     pub lookup_priority: LookupFieldPriority,
 }
@@ -197,11 +193,20 @@ pub struct LookupFieldInfo {
 impl LookupFieldInfo {
     pub fn by_name(field_index: usize) -> Self {
         Self {
-            field_index,
+            field_index: to_u32(field_index),
             lookup_priority: LookupFieldPriority {
                 lookup_type: LookupType::Both,
                 alias_index: 0,
             },
+        }
+    }
+
+    /// Get the first key of the lookup path.
+    pub fn first_key<T>(self, fields: &[T], get_field_collection: impl Fn(&T) -> &LookupPathCollection) -> &str {
+        let collection = get_field_collection(&fields[self.field_index as usize]);
+        match self.alias_index() {
+            Some(alias_index) => collection.by_alias[alias_index].first_key(),
+            None => collection.name(),
         }
     }
 
@@ -211,7 +216,7 @@ impl LookupFieldInfo {
 
     pub fn alias_index(&self) -> Option<usize> {
         if self.lookup_priority.lookup_type == LookupType::Alias {
-            Some(self.lookup_priority.alias_index)
+            Some(self.lookup_priority.alias_index as usize)
         } else {
             None
         }
@@ -229,9 +234,9 @@ pub fn offer_field_input<'a, 'j>(
     if !info.matches_lookup(lookup_type) {
         return false;
     }
-    let field_input = &mut field_inputs[info.field_index];
+    let field_input = &mut field_inputs[info.field_index as usize];
     if let Some((existing, _)) = field_input
-        && existing.lookup_priority.is_higher_priority_than(&info.lookup_priority)
+        && existing.lookup_priority.is_higher_priority_than(info.lookup_priority)
     {
         return false;
     }

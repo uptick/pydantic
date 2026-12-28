@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat, PyInt, PyList, PyString, PyType};
 
 use crate::build_tools::{is_strict, py_schema_err};
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ValError, ValResult};
 use crate::input::{Input, InputType};
 use crate::tools::SchemaDict;
@@ -57,18 +58,20 @@ impl BuildValidator for BuildEnumValidator {
                     expected_repr,
                     strict: is_strict(schema, config)?,
                     class_repr: class_repr.clone(),
-                    name: format!("{}[{class_repr}]", $name_prefix),
+                    name: format!("{}[{class_repr}]", $name_prefix).into(),
                 }
             };
         }
 
         let sub_type: Option<String> = schema.get_as(intern!(py, "sub_type"))?;
         match sub_type.as_deref() {
-            Some("int") => Ok(CombinedValidator::IntEnum(build!(IntEnumValidator, "int-enum")).into()),
-            Some("str") => Ok(CombinedValidator::StrEnum(build!(StrEnumValidator, "str-enum")).into()),
-            Some("float") => Ok(CombinedValidator::FloatEnum(build!(FloatEnumValidator, "float-enum")).into()),
+            Some("int") => Ok(CombinedValidator::IntEnum(Box::new(build!(IntEnumValidator, "int-enum"))).into()),
+            Some("str") => Ok(CombinedValidator::StrEnum(Box::new(build!(StrEnumValidator, "str-enum"))).into()),
+            Some("float") => {
+                Ok(CombinedValidator::FloatEnum(Box::new(build!(FloatEnumValidator, "float-enum"))).into())
+            }
             Some(_) => py_schema_err!("`sub_type` must be one of: 'int', 'str', 'float' or None"),
-            None => Ok(CombinedValidator::PlainEnum(build!(PlainEnumValidator, "enum")).into()),
+            None => Ok(CombinedValidator::PlainEnum(Box::new(build!(PlainEnumValidator, "enum"))).into()),
         }
     }
 }
@@ -90,7 +93,7 @@ pub struct EnumValidator<T: EnumValidateValue> {
     expected_repr: String,
     strict: bool,
     class_repr: String,
-    name: String,
+    name: Name,
 }
 
 impl<T: EnumValidateValue> Validator for EnumValidator<T> {

@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use super::{BuildSerializer, CombinedSerializer, TypeSerializer};
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::tools::SchemaDict;
@@ -14,7 +15,7 @@ use crate::tools::SchemaDict;
 pub struct JsonOrPythonSerializer {
     json: Arc<CombinedSerializer>,
     python: Arc<CombinedSerializer>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for JsonOrPythonSerializer {
@@ -38,7 +39,14 @@ impl BuildSerializer for JsonOrPythonSerializer {
             json.get_name(),
             python.get_name(),
         );
-        Ok(Arc::new(Self { json, python, name }.into()))
+        Ok(Arc::new(
+            Self {
+                json,
+                python,
+                name: name.into(),
+            }
+            .into(),
+        ))
     }
 }
 

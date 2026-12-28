@@ -192,7 +192,7 @@ impl BuildValidator for ConstrainedFloatValidator {
                 "'multiple_of' must be a finite number greater than 0",
             ));
         }
-        Ok(CombinedValidator::ConstrainedFloat(Self {
+        Ok(CombinedValidator::ConstrainedFloat(Box::new(Self {
             strict: is_strict(schema, config)?,
             allow_inf_nan: schema_or_config_same(schema, config, intern!(py, "allow_inf_nan"))?.unwrap_or(true),
             multiple_of,
@@ -200,7 +200,7 @@ impl BuildValidator for ConstrainedFloatValidator {
             lt: schema.get_as(intern!(py, "lt"))?,
             ge: schema.get_as(intern!(py, "ge"))?,
             gt: schema.get_as(intern!(py, "gt"))?,
-        })
+        }))
         .into())
     }
 }

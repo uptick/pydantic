@@ -2,6 +2,7 @@ use std::fmt::Write;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use crate::common::name::Name;
 use crate::py_gc::PyGcTraverse;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
@@ -44,7 +45,7 @@ pub struct UnionValidator {
     mode: UnionMode,
     choices: Vec<(Arc<CombinedValidator>, Option<String>)>,
     custom_error: Option<CustomError>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for UnionValidator {
@@ -87,12 +88,12 @@ impl BuildValidator for UnionValidator {
                     .collect::<Vec<_>>()
                     .join(",");
 
-                Ok(CombinedValidator::Union(Self {
+                Ok(CombinedValidator::Union(Box::new(Self {
                     mode,
                     choices,
                     custom_error: CustomError::build(schema, config, definitions)?,
-                    name: format!("{}[{descr}]", Self::EXPECTED_TYPE),
-                })
+                    name: format!("{}[{descr}]", Self::EXPECTED_TYPE).into(),
+                }))
                 .into())
             }
         }
@@ -297,7 +298,7 @@ pub struct TaggedUnionValidator {
     custom_error: Option<CustomError>,
     tags_repr: String,
     discriminator_repr: String,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for TaggedUnionValidator {
@@ -345,7 +346,7 @@ impl BuildValidator for TaggedUnionValidator {
             custom_error: CustomError::build(schema, config, definitions)?,
             tags_repr,
             discriminator_repr,
-            name: format!("{}[{descr}]", Self::EXPECTED_TYPE),
+            name: format!("{}[{descr}]", Self::EXPECTED_TYPE).into(),
         }))
         .into())
     }

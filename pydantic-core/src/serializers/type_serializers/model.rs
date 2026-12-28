@@ -16,14 +16,13 @@ use super::{
 use crate::build_tools::py_schema_err;
 use crate::build_tools::{ExtraBehavior, py_schema_error_type};
 use crate::common::missing_sentinel::get_missing_sentinel_object;
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::serializers::shared::DoSerialize;
 use crate::serializers::shared::serialize_to_json;
 use crate::serializers::shared::serialize_to_python;
 use crate::serializers::type_serializers::any::AnySerializer;
-use crate::serializers::type_serializers::function::FunctionPlainSerializer;
-use crate::serializers::type_serializers::function::FunctionWrapSerializer;
 use crate::tools::SchemaDict;
 use crate::tools::root_field_py_str;
 
@@ -60,10 +59,7 @@ impl BuildSerializer for ModelFieldsBuilder {
             let field_info = value.cast()?;
 
             if field_info.get_as(intern!(py, "serialization_exclude"))? == Some(true) {
-                fields.insert(
-                    key.clone_ref(py),
-                    SerField::new(key, None, None, true, serialize_by_alias, None),
-                );
+                fields.insert(SerField::new(key, None, None, true, serialize_by_alias, None));
             } else {
                 let alias = field_info.get_as(intern!(py, "serialization_alias"))?;
                 let serialization_exclude_if: Option<Py<PyAny>> =
@@ -72,24 +68,27 @@ impl BuildSerializer for ModelFieldsBuilder {
                 let serializer = CombinedSerializer::build(&schema, config, definitions)
                     .map_err(|e| py_schema_error_type!("Field `{key}`:\n  {e}"))?;
 
-                fields.insert(
-                    key.clone_ref(py),
-                    SerField::new(
-                        key,
-                        alias,
-                        Some(serializer),
-                        true,
-                        serialize_by_alias,
-                        serialization_exclude_if,
-                    ),
-                );
+                fields.insert(SerField::new(
+                    key,
+                    alias,
+                    Some(serializer),
+                    true,
+                    serialize_by_alias,
+                    serialization_exclude_if,
+                ));
             }
         }
 
         let computed_fields = ComputedFields::new(schema, config, definitions)?;
 
         Ok(Arc::new(
-            GeneralFieldsSerializer::new(fields, fields_mode, extra_serializer, computed_fields).into(),
+            Box::new(GeneralFieldsSerializer::new(
+                fields,
+                fields_mode,
+                extra_serializer,
+                computed_fields,
+            ))
+            .into(),
         ))
     }
 }
@@ -100,7 +99,7 @@ pub struct ModelSerializer {
     serializer: Arc<CombinedSerializer>,
     has_extra: bool,
     root_model: bool,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for ModelSerializer {
@@ -120,7 +119,11 @@ impl BuildSerializer for ModelSerializer {
         let sub_schema = schema.get_as_req(intern!(py, "schema"))?;
         let serializer = CombinedSerializer::build(&sub_schema, config.as_ref(), definitions)?;
         let root_model = schema.get_as(intern!(py, "root_model"))?.unwrap_or(false);
-        let name = class.bind(py).getattr(intern!(py, "__name__"))?.extract()?;
+        let name = class
+            .bind(py)
+            .getattr(intern!(py, "__name__"))?
+            .extract::<String>()?
+            .into();
 
         Ok(CombinedSerializer::Model(Self {
             class,
@@ -205,17 +208,7 @@ impl ModelSerializer {
         let root = value.getattr(root_field)?;
 
         // for root models, `serialize_as_any` may apply unless a `field_serializer` is used
-        let serializer = if state.extra.serialize_as_any
-            && !matches!(
-                self.serializer.as_ref(),
-                CombinedSerializer::Function(FunctionPlainSerializer {
-                    is_field_serializer: true,
-                    ..
-                }) | CombinedSerializer::FunctionWrap(FunctionWrapSerializer {
-                    is_field_serializer: true,
-                    ..
-                }),
-            ) {
+        let serializer = if state.extra.serialize_as_any && !self.serializer.is_field_serializer() {
             AnySerializer::get()
         } else {
             &self.serializer

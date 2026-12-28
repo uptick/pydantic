@@ -3,6 +3,7 @@ use std::sync::Arc;
 use pyo3::types::{PyDict, PyFrozenSet};
 use pyo3::{IntoPyObjectExt, prelude::*};
 
+use crate::common::name::Name;
 use crate::errors::ValResult;
 use crate::input::{BorrowInput, ConsumeIterator, Input, ValidatedSet, validate_iter_to_set};
 use crate::tools::SchemaDict;
@@ -18,7 +19,7 @@ pub struct FrozenSetValidator {
     item_validator: Arc<CombinedValidator>,
     min_length: Option<usize>,
     max_length: Option<usize>,
-    name: String,
+    name: Name,
     fail_fast: bool,
 }
 

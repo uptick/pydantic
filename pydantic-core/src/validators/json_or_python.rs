@@ -4,6 +4,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::errors::ValResult;
 use crate::input::Input;
@@ -15,7 +16,7 @@ use super::{BuildValidator, CombinedValidator, InputType, ValidationState, Valid
 pub struct JsonOrPython {
     json: Arc<CombinedValidator>,
     python: Arc<CombinedValidator>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for JsonOrPython {
@@ -39,7 +40,12 @@ impl BuildValidator for JsonOrPython {
             json.get_name(),
             python.get_name(),
         );
-        Ok(CombinedValidator::JsonOrPython(Self { json, python, name }).into())
+        Ok(CombinedValidator::JsonOrPython(Self {
+            json,
+            python,
+            name: name.into(),
+        })
+        .into())
     }
 }
 

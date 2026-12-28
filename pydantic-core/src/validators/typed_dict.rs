@@ -122,7 +122,7 @@ impl BuildValidator for TypedDictValidator {
                 validator,
             });
         }
-        Ok(CombinedValidator::TypedDict(Self {
+        Ok(CombinedValidator::TypedDict(Box::new(Self {
             fields,
             extra_behavior,
             extras_validator,
@@ -131,7 +131,7 @@ impl BuildValidator for TypedDictValidator {
             validate_by_alias: config.get_as(intern!(py, "validate_by_alias"))?,
             validate_by_name: config.get_as(intern!(py, "validate_by_name"))?,
             cls_name,
-        })
+        }))
         .into())
     }
 }

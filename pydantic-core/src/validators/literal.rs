@@ -11,6 +11,7 @@ use pyo3::{PyTraverseError, PyVisit, intern};
 use ahash::AHashMap;
 
 use crate::build_tools::{py_schema_err, py_schema_error_type};
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ValError, ValResult};
 use crate::input::{Input, ValidationMatch};
 use crate::py_gc::PyGcTraverse;
@@ -40,6 +41,7 @@ pub struct LiteralLookup<T: Debug> {
     // Fallback for ints, bools, and strings to use Python hash and equality checks
     // which we can't mix with `expected_py_dict`, as there may be conflicts
     // for an example, see tests/test_validators/test_literal.py::test_mix_int_enum_with_int
+    // (not traversed by the garbage collector, as the validator may be shared)
     expected_py_primitives: Option<Py<PyDict>>,
 
     pub values: Vec<T>,
@@ -239,7 +241,7 @@ impl<T: PyGcTraverse + Debug> PyGcTraverse for LiteralLookup<T> {
 pub struct LiteralValidator {
     lookup: Box<LiteralLookup<Py<PyAny>>>,
     expected_repr: String,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for LiteralValidator {
@@ -265,7 +267,7 @@ impl BuildValidator for LiteralValidator {
         Ok(CombinedValidator::Literal(Self {
             lookup,
             expected_repr,
-            name,
+            name: name.into(),
         })
         .into())
     }

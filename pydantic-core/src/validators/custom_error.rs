@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::build_tools::py_schema_err;
+use crate::common::name::Name;
 use crate::errors::ToErrorValue;
 use crate::errors::{ErrorType, PydanticCustomError, PydanticKnownError, ValError, ValResult};
 use crate::input::Input;
@@ -63,7 +64,7 @@ impl CustomError {
 pub struct CustomErrorValidator {
     validator: Arc<CombinedValidator>,
     custom_error: CustomError,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for CustomErrorValidator {
@@ -78,11 +79,11 @@ impl BuildValidator for CustomErrorValidator {
         let schema = schema.get_as_req(intern!(schema.py(), "schema"))?;
         let validator = build_validator(&schema, config, definitions)?;
         let name = format!("{}[{}]", Self::EXPECTED_TYPE, validator.get_name());
-        Ok(CombinedValidator::CustomError(Self {
+        Ok(CombinedValidator::CustomError(Box::new(Self {
             validator,
             custom_error,
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }

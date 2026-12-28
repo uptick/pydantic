@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde::ser::SerializeSeq;
 
 use crate::PydanticSerializationUnexpectedValue;
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::serializers::extra::IncludeExclude;
@@ -25,7 +26,7 @@ pub struct TupleSerializer {
     serializers: Vec<Arc<CombinedSerializer>>,
     variadic_item_index: Option<usize>,
     filter: SchemaFilter<usize>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for TupleSerializer {
@@ -50,12 +51,12 @@ impl BuildSerializer for TupleSerializer {
         }
         let name = format!("tuple[{}]", serializer_names.join(", "));
 
-        Ok(CombinedSerializer::Tuple(Self {
+        Ok(CombinedSerializer::Tuple(Box::new(Self {
             serializers,
             variadic_item_index,
             filter: SchemaFilter::from_schema(schema)?,
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }

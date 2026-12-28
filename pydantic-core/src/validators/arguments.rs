@@ -159,7 +159,7 @@ impl BuildValidator for ArgumentsValidator {
             );
         }
 
-        Ok(CombinedValidator::Arguments(Self {
+        Ok(CombinedValidator::Arguments(Box::new(Self {
             parameters,
             positional_params_count,
             var_args_validator: match schema.get_item(intern!(py, "var_args_schema"))? {
@@ -172,7 +172,7 @@ impl BuildValidator for ArgumentsValidator {
             extra: ExtraBehavior::from_schema_or_config(py, schema, config, ExtraBehavior::Forbid)?,
             validate_by_alias: schema_or_config_same(schema, config, intern!(py, "validate_by_alias"))?,
             validate_by_name: schema_or_config_same(schema, config, intern!(py, "validate_by_name"))?,
-        })
+        }))
         .into())
     }
 }

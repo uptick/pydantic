@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::build_tools::is_strict;
+use crate::common::name::Name;
 use crate::errors::{LocItem, ValError, ValLineError, ValResult};
 use crate::input::BorrowInput;
 use crate::input::ConsumeIterator;
@@ -24,7 +25,7 @@ pub struct DictValidator {
     min_length: Option<usize>,
     max_length: Option<usize>,
     fail_fast: bool,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for DictValidator {
@@ -50,15 +51,15 @@ impl BuildValidator for DictValidator {
             key_validator.get_name(),
             value_validator.get_name()
         );
-        Ok(CombinedValidator::Dict(Self {
+        Ok(CombinedValidator::Dict(Box::new(Self {
             strict: is_strict(schema, config)?,
             key_validator,
             value_validator,
             min_length: schema.get_as(intern!(py, "min_length"))?,
             max_length: schema.get_as(intern!(py, "max_length"))?,
             fail_fast: schema.get_as(intern!(py, "fail_fast"))?.unwrap_or(false),
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }

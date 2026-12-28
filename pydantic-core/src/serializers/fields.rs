@@ -6,17 +6,16 @@ use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
 use pyo3::types::PyDict;
 
-use ahash::AHashMap;
 use smallvec::SmallVec;
 
 use crate::PydanticSerializationUnexpectedValue;
 use crate::common::missing_sentinel::get_missing_sentinel_object;
+use crate::common::name_index::NameIndex;
 use crate::serializers::SerializationState;
 use crate::serializers::errors::unwrap_ser_error;
 use crate::serializers::extra::{IncludeExclude, SerCheck};
 use crate::serializers::shared::{DoSerialize, SerializeMap, serialize_to_json, serialize_to_python};
 use crate::serializers::type_serializers::any::AnySerializer;
-use crate::serializers::type_serializers::function::{FunctionPlainSerializer, FunctionWrapSerializer};
 
 use super::computed_fields::ComputedFields;
 use super::extra::Extra;
@@ -27,7 +26,7 @@ use super::shared::{CombinedSerializer, TypeSerializer};
 #[derive(Debug)]
 pub(super) struct SerField {
     pub key: PyBackedStr,
-    pub alias: Option<PyBackedStr>,
+    pub alias: Option<Box<PyBackedStr>>,
     // None serializer means exclude
     pub serializer: Option<Arc<CombinedSerializer>>,
     pub required: bool,
@@ -51,7 +50,7 @@ impl SerField {
     ) -> Self {
         Self {
             key,
-            alias,
+            alias: alias.map(Box::new),
             serializer,
             required,
             serialize_by_alias,
@@ -109,7 +108,7 @@ pub(super) enum FieldsMode {
 #[derive(Debug, Default)]
 pub(super) struct SerFields {
     fields: Vec<SerField>,
-    by_name: AHashMap<PyBackedStr, usize>,
+    by_name: NameIndex,
 }
 
 impl_py_gc_traverse!(SerFields { fields });
@@ -118,19 +117,26 @@ impl SerFields {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             fields: Vec::with_capacity(capacity),
-            by_name: AHashMap::with_capacity(capacity),
+            by_name: NameIndex::with_capacity(capacity),
         }
     }
 
     /// Add a field, replacing any existing field with the same name.
-    pub fn insert(&mut self, key: PyBackedStr, field: SerField) {
-        match self.by_name.get(&key) {
-            Some(&index) => self.fields[index] = field,
+    pub fn insert(&mut self, field: SerField) {
+        match self.get_index(&field.key) {
+            Some(index) => self.fields[index] = field,
             None => {
-                self.by_name.insert(key, self.fields.len());
                 self.fields.push(field);
+                let index = u32::try_from(self.fields.len() - 1).expect("too many fields");
+                self.by_name.insert(index, |index| &self.fields[index as usize].key);
             }
         }
+    }
+
+    fn get_index(&self, name: &str) -> Option<usize> {
+        self.by_name
+            .get(name, |index| &self.fields[index as usize].key)
+            .map(|index| index as usize)
     }
 }
 
@@ -237,7 +243,7 @@ impl GeneralFieldsSerializer {
                 }
                 _ => {
                     let key_str: PyBackedStr = key.extract()?;
-                    let op_field = self.fields.by_name.get(&key_str).map(|&index| {
+                    let op_field = self.fields.get_index(&key_str).map(|index| {
                         next_index = index + 1;
                         &self.fields.fields[index]
                     });
@@ -322,16 +328,8 @@ impl GeneralFieldsSerializer {
             // if serialize_as_any is set, we ensure that field serializers are
             // still used, because this would match the `SerializeAsAny` annotation
             // on a field
-            !matches!(
-                serializer.as_ref(),
-                CombinedSerializer::Function(FunctionPlainSerializer {
-                    is_field_serializer: true,
-                    ..
-                }) | CombinedSerializer::FunctionWrap(FunctionWrapSerializer {
-                    is_field_serializer: true,
-                    ..
-                })
-            ) {
+            !serializer.is_field_serializer()
+        {
             AnySerializer::get()
         } else {
             serializer

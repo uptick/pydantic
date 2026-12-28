@@ -65,10 +65,10 @@ impl BuildSerializer for DefinitionRefSerializer {
     ) -> PyResult<Arc<CombinedSerializer>> {
         let schema_ref: PyBackedStr = schema.get_as_req(intern!(schema.py(), "schema_ref"))?;
         let definition = definitions.get_definition(&schema_ref);
-        Ok(CombinedSerializer::Recursive(Self {
+        Ok(CombinedSerializer::Recursive(Box::new(Self {
             definition,
             retry_with_lax_check: RecursionSafeCache::new(),
-        })
+        }))
         .into())
     }
 }

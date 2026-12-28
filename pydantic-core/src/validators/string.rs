@@ -50,7 +50,7 @@ impl BuildValidator for StrValidator {
         let con_str_validator = StrConstrainedValidator::build(schema, config)?;
 
         if con_str_validator.has_constraints_set() {
-            Ok(Arc::new(con_str_validator.into()))
+            Ok(Arc::new(Box::new(con_str_validator).into()))
         } else if !con_str_validator.coerce_numbers_to_str {
             if is_strict(schema, config)? {
                 Ok(STRICT_STR_VALIDATOR.clone())

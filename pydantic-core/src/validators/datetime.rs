@@ -49,12 +49,12 @@ impl BuildValidator for DateTimeValidator {
         config: Option<&Bound<'_, PyDict>>,
         _definitions: &mut DefinitionsBuilder<Arc<CombinedValidator>>,
     ) -> PyResult<Arc<CombinedValidator>> {
-        Ok(CombinedValidator::Datetime(Self {
+        Ok(CombinedValidator::Datetime(Box::new(Self {
             strict: is_strict(schema, config)?,
             constraints: DateTimeConstraints::from_py(schema)?,
             microseconds_precision: extract_microseconds_precision(schema, config)?,
             val_temporal_unit: TemporalUnitMode::from_config(config)?,
-        })
+        }))
         .into())
     }
 }

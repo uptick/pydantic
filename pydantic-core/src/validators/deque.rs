@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use crate::common::deque::new_deque;
+use crate::common::name::Name;
 use crate::errors::ValResult;
 use crate::input::{Input, ValidatedList};
 use crate::tools::SchemaDict;
@@ -18,7 +19,7 @@ pub struct DequeValidator {
     item_validator: Option<Arc<CombinedValidator>>,
     min_length: Option<usize>,
     max_length: Option<usize>,
-    name: OnceLock<String>,
+    name: OnceLock<Name>,
     fail_fast: bool,
 }
 
@@ -32,14 +33,14 @@ impl BuildValidator for DequeValidator {
     ) -> PyResult<Arc<CombinedValidator>> {
         let py = schema.py();
         let item_validator = get_items_schema(schema, config, definitions)?;
-        Ok(CombinedValidator::Deque(Self {
+        Ok(CombinedValidator::Deque(Box::new(Self {
             strict: crate::build_tools::is_strict(schema, config)?,
             item_validator,
             min_length: schema.get_as(intern!(py, "min_length"))?,
             max_length: schema.get_as(intern!(py, "max_length"))?,
             name: OnceLock::new(),
             fail_fast: schema.get_as(intern!(py, "fail_fast"))?.unwrap_or(false),
-        })
+        }))
         .into())
     }
 }
@@ -85,14 +86,14 @@ impl Validator for DequeValidator {
     fn get_name(&self) -> &str {
         // same logic as `ListValidator::get_name()`
         match self.name.get() {
-            Some(s) => s.as_str(),
+            Some(s) => s,
             None => {
                 let name = self.item_validator.as_ref().map_or("any", |v| v.get_name());
                 if name == "..." {
                     // when inner name is not initialized yet, don't cache it here
                     "deque[...]"
                 } else {
-                    self.name.get_or_init(|| format!("deque[{name}]")).as_str()
+                    self.name.get_or_init(|| format!("deque[{name}]").into())
                 }
             }
         }

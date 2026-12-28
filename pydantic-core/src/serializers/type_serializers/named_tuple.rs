@@ -9,6 +9,7 @@ use serde::ser::SerializeSeq;
 
 use crate::PydanticSerializationUnexpectedValue;
 use crate::build_tools::py_schema_error_type;
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::serializers::extra::IncludeExclude;
@@ -26,7 +27,7 @@ pub struct NamedTupleSerializer {
     class: Py<PyType>,
     serializers: Vec<Arc<CombinedSerializer>>,
     filter: SchemaFilter<usize>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for NamedTupleSerializer {
@@ -57,12 +58,12 @@ impl BuildSerializer for NamedTupleSerializer {
             serializers.push(serializer);
         }
 
-        Ok(CombinedSerializer::NamedTuple(Self {
+        Ok(CombinedSerializer::NamedTuple(Box::new(Self {
             class: class.into(),
             serializers,
             filter: SchemaFilter::from_schema(schema)?,
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }

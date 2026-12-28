@@ -62,14 +62,14 @@ impl BuildValidator for FractionValidator {
             return Err(PyValueError::new_err("'multiple_of' must be greater than 0"));
         }
 
-        Ok(CombinedValidator::Fraction(Self {
+        Ok(CombinedValidator::Fraction(Box::new(Self {
             strict: is_strict(schema, config)?,
             multiple_of,
             le: validate_as_fraction(py, schema, intern!(py, "le"))?,
             lt: validate_as_fraction(py, schema, intern!(py, "lt"))?,
             ge: validate_as_fraction(py, schema, intern!(py, "ge"))?,
             gt: validate_as_fraction(py, schema, intern!(py, "gt"))?,
-        })
+        }))
         .into())
     }
 }

@@ -7,6 +7,7 @@ use pyo3::{IntoPyObjectExt, intern};
 
 use serde::ser::SerializeSeq;
 
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::tools::SchemaDict;
@@ -21,7 +22,7 @@ macro_rules! build_serializer {
         #[derive(Debug)]
         pub struct $struct_name {
             item_serializer: Arc<CombinedSerializer>,
-            name: String,
+            name: Name,
         }
 
         impl BuildSerializer for $struct_name {
@@ -41,7 +42,7 @@ macro_rules! build_serializer {
                 Ok(Arc::new(
                     Self {
                         item_serializer,
-                        name,
+                        name: name.into(),
                     }
                     .into(),
                 ))

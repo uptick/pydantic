@@ -10,6 +10,7 @@ use pyo3::types::PyDict;
 
 use pyo3::types::{PyInt, PyString};
 
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::py_gc::PyGcTraverse;
 use crate::serializers::SerializationState;
@@ -78,7 +79,7 @@ impl BuildSerializer for FunctionPlainSerializerBuilder {
 #[derive(Debug)]
 pub struct FunctionPlainSerializer {
     func: Py<PyAny>,
-    name: String,
+    name: Name,
     function_name: String,
     return_serializer: Arc<CombinedSerializer>,
     // fallback serializer - used when when_used decides that this serializer should not be used
@@ -129,16 +130,16 @@ impl BuildSerializer for FunctionPlainSerializer {
         };
 
         let name = format!("plain_function[{function_name}]");
-        Ok(CombinedSerializer::Function(Self {
+        Ok(CombinedSerializer::Function(Box::new(Self {
             func: function.unbind(),
             function_name,
-            name,
+            name: name.into(),
             return_serializer,
             fallback_serializer,
             when_used,
             is_field_serializer,
             info_arg,
-        })
+        }))
         .into())
     }
 }
@@ -326,7 +327,7 @@ impl BuildSerializer for FunctionWrapSerializerBuilder {
 pub struct FunctionWrapSerializer {
     serializer: Arc<CombinedSerializer>,
     func: Py<PyAny>,
-    name: String,
+    name: Name,
     function_name: String,
     return_serializer: Arc<CombinedSerializer>,
     when_used: WhenUsed,
@@ -365,16 +366,16 @@ impl BuildSerializer for FunctionWrapSerializer {
         };
 
         let name = format!("wrap_function[{function_name}, {}]", serializer.get_name());
-        Ok(CombinedSerializer::FunctionWrap(Self {
+        Ok(CombinedSerializer::FunctionWrap(Box::new(Self {
             serializer,
             func: function.into(),
             function_name,
-            name,
+            name: name.into(),
             return_serializer,
             when_used: WhenUsed::new(&ser_schema, WhenUsed::Always)?,
             is_field_serializer,
             info_arg,
-        })
+        }))
         .into())
     }
 }

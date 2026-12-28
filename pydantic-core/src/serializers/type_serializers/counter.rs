@@ -9,6 +9,7 @@ use pyo3::IntoPyObjectExt;
 use serde::ser::SerializeMap;
 
 use crate::common::counter::get_counter_type;
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::serializers::extra::IncludeExclude;
@@ -26,7 +27,7 @@ pub struct CounterSerializer {
     value_serializer: Arc<CombinedSerializer>,
     // isize because we look up include exclude via `.hash()` which returns an isize
     filter: SchemaFilter<isize>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for CounterSerializer {
@@ -60,12 +61,12 @@ impl BuildSerializer for CounterSerializer {
             key_serializer.get_name(),
             value_serializer.get_name()
         );
-        Ok(CombinedSerializer::Counter(Self {
+        Ok(CombinedSerializer::Counter(Box::new(Self {
             key_serializer,
             value_serializer,
             filter,
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }

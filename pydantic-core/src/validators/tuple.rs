@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 
 use crate::build_tools::is_strict;
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ErrorTypeDefaults, ValError, ValLineError, ValResult, py_err_string};
 use crate::input::ConsumeIterator;
 use crate::input::{BorrowInput, Input, ValidatedTuple};
@@ -20,7 +21,7 @@ pub struct TupleValidator {
     variadic_item_index: Option<usize>,
     min_length: Option<usize>,
     max_length: Option<usize>,
-    name: String,
+    name: Name,
     fail_fast: bool,
 }
 
@@ -46,15 +47,15 @@ impl BuildValidator for TupleValidator {
         }
         let name = format!("tuple[{}]", validator_names.join(", "));
 
-        Ok(CombinedValidator::Tuple(Self {
+        Ok(CombinedValidator::Tuple(Box::new(Self {
             strict: is_strict(schema, config)?,
             validators,
             variadic_item_index,
             min_length: schema.get_as(intern!(py, "min_length"))?,
             max_length: schema.get_as(intern!(py, "max_length"))?,
-            name,
+            name: name.into(),
             fail_fast: schema.get_as(intern!(py, "fail_fast"))?.unwrap_or(false),
-        })
+        }))
         .into())
     }
 }

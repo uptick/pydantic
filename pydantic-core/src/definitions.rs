@@ -13,7 +13,7 @@ use std::{
     },
 };
 
-use pyo3::{PyTraverseError, PyVisit, prelude::*};
+use pyo3::{PyTraverseError, PyVisit, prelude::*, types::PyDict};
 
 use ahash::AHashMap;
 
@@ -124,6 +124,8 @@ impl<T: PyGcTraverse> PyGcTraverse for Definitions<T> {
 pub struct DefinitionsBuilder<T> {
     definitions: Definitions<T>,
     use_prebuilt: bool,
+    /// The last config used and its identifier (see [`DefinitionsBuilder::config_id`]).
+    config_id: Option<(Py<PyDict>, Option<u32>)>,
 }
 
 impl<T: std::fmt::Debug> DefinitionsBuilder<T> {
@@ -131,6 +133,23 @@ impl<T: std::fmt::Debug> DefinitionsBuilder<T> {
         Self {
             definitions: Definitions(AHashMap::new()),
             use_prebuilt,
+            config_id: None,
+        }
+    }
+
+    /// Get the identifier of a config, only computing it if it isn't the same object as in the previous call.
+    pub fn config_id(
+        &mut self,
+        config: &Bound<'_, PyDict>,
+        compute: impl FnOnce(&Bound<'_, PyDict>) -> Option<u32>,
+    ) -> Option<u32> {
+        match &self.config_id {
+            Some((last_config, id)) if last_config.is(config) => *id,
+            _ => {
+                let id = compute(config);
+                self.config_id = Some((config.clone().unbind(), id));
+                id
+            }
         }
     }
 

@@ -7,6 +7,7 @@ use pyo3::{IntoPyObjectExt, PyTraverseError, PyVisit, prelude::*};
 
 use crate::ValidationError;
 use crate::build_tools::ExtraBehavior;
+use crate::common::name::Name;
 use crate::errors::{ErrorType, LocItem, ValError, ValResult};
 use crate::input::{BorrowInput, GenericIterator, Input};
 use crate::py_gc::PyGcTraverse;
@@ -23,7 +24,7 @@ pub struct GeneratorValidator {
     item_validator: Option<Arc<CombinedValidator>>,
     min_length: Option<usize>,
     max_length: Option<usize>,
-    name: String,
+    name: Name,
     hide_input_in_errors: bool,
     validation_error_cause: bool,
 }
@@ -47,14 +48,14 @@ impl BuildValidator for GeneratorValidator {
         let validation_error_cause: bool = config
             .get_as(pyo3::intern!(schema.py(), "validation_error_cause"))?
             .unwrap_or(false);
-        Ok(CombinedValidator::Generator(Self {
+        Ok(CombinedValidator::Generator(Box::new(Self {
             item_validator,
-            name,
+            name: name.into(),
             min_length: schema.get_as(pyo3::intern!(schema.py(), "min_length"))?,
             max_length: schema.get_as(pyo3::intern!(schema.py(), "max_length"))?,
             hide_input_in_errors,
             validation_error_cause,
-        })
+        }))
         .into())
     }
 }
@@ -217,7 +218,7 @@ impl ValidatorIterator {
 /// Owned validator wrapper for use in generators in functions, this can be passed back to python
 /// mid-validation
 pub struct InternalValidator {
-    name: String,
+    name: Name,
     validator: Arc<CombinedValidator>,
     // TODO, do we need data?
     data: Option<Py<PyDict>>,
@@ -254,7 +255,7 @@ impl InternalValidator {
     ) -> Self {
         let extra = state.extra();
         Self {
-            name: name.to_string(),
+            name: name.to_string().into(),
             validator,
             data: state.data.as_ref().map(|d| d.clone().into()),
             strict: extra.strict,

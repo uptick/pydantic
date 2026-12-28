@@ -8,6 +8,7 @@ use pyo3::types::{PyDict, PyList, PyTuple, PyType};
 use ahash::AHashSet;
 
 use crate::build_tools::py_schema_err;
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ErrorTypeDefaults, LocItem, ValError, ValLineError, ValResult, py_err_string};
 use crate::input::{
     BorrowInput, ConsumeIterator, Input, ValidatedDict, ValidatedTuple, ValidationMatch, input_as_python_instance,
@@ -35,7 +36,7 @@ pub struct NamedTupleValidator {
     loc_by_alias: bool,
     validate_by_alias: Option<bool>,
     validate_by_name: Option<bool>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for NamedTupleValidator {
@@ -84,14 +85,14 @@ impl BuildValidator for NamedTupleValidator {
             });
         }
 
-        Ok(CombinedValidator::NamedTuple(Self {
+        Ok(CombinedValidator::NamedTuple(Box::new(Self {
             class: class.into(),
             fields,
             loc_by_alias: config.get_as(intern!(py, "loc_by_alias"))?.unwrap_or(true),
             validate_by_alias: config.get_as(intern!(py, "validate_by_alias"))?,
             validate_by_name: config.get_as(intern!(py, "validate_by_name"))?,
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }
@@ -138,7 +139,7 @@ impl Validator for NamedTupleValidator {
                 }
                 Err(ValError::LineErrors(_)) => Err(ValError::new(
                     ErrorType::NamedTupleType {
-                        class_name: self.name.clone(),
+                        class_name: self.name.to_string(),
                         context: None,
                     },
                     input,

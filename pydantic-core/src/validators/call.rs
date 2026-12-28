@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyString;
 use pyo3::types::{PyDict, PyTuple};
 
+use crate::common::name::Name;
 use crate::errors::ValResult;
 use crate::input::Input;
 
@@ -19,7 +20,7 @@ pub struct CallValidator {
     function: Py<PyAny>,
     arguments_validator: Arc<CombinedValidator>,
     return_validator: Option<Arc<CombinedValidator>>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for CallValidator {
@@ -64,7 +65,7 @@ impl BuildValidator for CallValidator {
             function: function.unbind(),
             arguments_validator,
             return_validator,
-            name,
+            name: name.into(),
         })
         .into())
     }

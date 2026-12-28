@@ -11,6 +11,7 @@ use pyo3::IntoPyObjectExt;
 
 use crate::build_tools::py_schema_err;
 use crate::build_tools::{ExtraBehavior, is_strict, schema_or_config_same};
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ErrorTypeDefaults, ValError, ValLineError, ValResult};
 use crate::input::{
     Arguments, BorrowInput, Input, InputType, KeywordArgs, PositionalArgs, ValidationMatch, input_as_python_instance,
@@ -118,7 +119,7 @@ impl BuildValidator for DataclassArgsValidator {
         let dataclass_name: String = schema.get_as_req(intern!(py, "dataclass_name"))?;
         let validator_name = format!("dataclass-args[{dataclass_name}]");
 
-        Ok(CombinedValidator::DataclassArgs(Self {
+        Ok(CombinedValidator::DataclassArgs(Box::new(Self {
             fields,
             positional_count,
             init_only_count,
@@ -129,7 +130,7 @@ impl BuildValidator for DataclassArgsValidator {
             loc_by_alias: config.get_as(intern!(py, "loc_by_alias"))?.unwrap_or(true),
             validate_by_alias: config.get_as(intern!(py, "validate_by_alias"))?,
             validate_by_name: config.get_as(intern!(py, "validate_by_name"))?,
-        })
+        }))
         .into())
     }
 }
@@ -465,7 +466,7 @@ pub struct DataclassValidator {
     fields: Vec<Py<PyString>>,
     post_init: Option<Py<PyString>>,
     revalidate: Revalidate,
-    name: String,
+    name: Name,
     frozen: bool,
     slots: bool,
 }
@@ -501,7 +502,7 @@ impl BuildValidator for DataclassValidator {
 
         let fields = schema.get_as_req(intern!(py, "fields"))?;
 
-        Ok(CombinedValidator::Dataclass(Self {
+        Ok(CombinedValidator::Dataclass(Box::new(Self {
             strict: is_strict(schema, config)?,
             validator,
             class: class.into(),
@@ -514,10 +515,10 @@ impl BuildValidator for DataclassValidator {
                     .map(|s| s.to_str())
                     .transpose()?,
             )?,
-            name,
+            name: name.into(),
             frozen: schema.get_as(intern!(py, "frozen"))?.unwrap_or(false),
             slots: schema.get_as(intern!(py, "slots"))?.unwrap_or(false),
-        })
+        }))
         .into())
     }
 }

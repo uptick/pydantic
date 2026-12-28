@@ -12,6 +12,7 @@ use super::{BuildValidator, CombinedValidator, DefinitionsBuilder, ValidationSta
 use crate::PydanticUndefinedType;
 use crate::build_tools::py_schema_err;
 use crate::build_tools::schema_or_config_same;
+use crate::common::name::Name;
 use crate::errors::{ErrorTypeDefaults, LocItem, ValError, ValResult};
 use crate::input::Input;
 use crate::py_gc::PyGcTraverse;
@@ -89,8 +90,7 @@ pub struct WithDefaultValidator {
     validator: Arc<CombinedValidator>,
     validate_default: bool,
     copy_default: bool,
-    name: String,
-    undefined: Py<PyAny>,
+    name: Name,
 }
 
 impl BuildValidator for WithDefaultValidator {
@@ -138,8 +138,7 @@ impl BuildValidator for WithDefaultValidator {
             validator,
             validate_default: schema_or_config_same(schema, config, intern!(py, "validate_default"))?.unwrap_or(false),
             copy_default,
-            name,
-            undefined: PydanticUndefinedType::get(py).clone_ref(schema.py()).into_any(),
+            name: name.into(),
         })
         .into())
     }
@@ -154,7 +153,10 @@ impl Validator for WithDefaultValidator {
         input: &(impl Input<'py> + ?Sized),
         state: &mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
-        if input.as_python().is_some_and(|py_input| py_input.is(&self.undefined)) {
+        if input
+            .as_python()
+            .is_some_and(|py_input| py_input.is(PydanticUndefinedType::get(py)))
+        {
             Ok(self.default_value(py, None::<usize>, state)?.unwrap())
         } else {
             match self.validator.validate(py, input, state) {

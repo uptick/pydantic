@@ -7,6 +7,7 @@ use pyo3::types::{PyAny, PyDict, PyString};
 use pyo3::{PyTraverseError, PyVisit, intern};
 
 use crate::PydanticUseDefault;
+use crate::common::name::Name;
 use crate::errors::{
     ErrorType, PydanticCustomError, PydanticKnownError, PydanticOmit, ToErrorValue, ValError, ValResult,
     ValidationError,
@@ -44,6 +45,36 @@ fn destructure_function_schema(schema: &Bound<'_, PyDict>) -> PyResult<FunctionI
     })
 }
 
+/// What is needed to create the `info` argument, for functions which have one.
+#[derive(Debug, Clone)]
+struct InfoArg {
+    config: Py<PyAny>,
+    field_name: Option<Py<PyString>>,
+}
+
+impl_py_gc_traverse!(InfoArg { config });
+
+impl InfoArg {
+    fn new(py: Python<'_>, config: Option<&Bound<'_, PyDict>>, field_name: Option<Py<PyString>>) -> Self {
+        Self {
+            config: match config {
+                Some(c) => c.clone().into(),
+                None => py.None(),
+            },
+            field_name,
+        }
+    }
+
+    fn validation_info<'py>(&self, py: Python<'py>, state: &ValidationState<'_, 'py>) -> ValidationInfo {
+        let field_name = state
+            .field_name()
+            .cloned()
+            .map(Bound::unbind)
+            .or_else(|| self.field_name.clone());
+        ValidationInfo::new(py, state, &self.config, field_name)
+    }
+}
+
 macro_rules! impl_build {
     ($impl_name:ident, $name:literal) => {
         impl BuildValidator for $impl_name {
@@ -66,13 +97,10 @@ macro_rules! impl_build {
                     Self {
                         validator,
                         func: func_info.function,
-                        config: match config {
-                            Some(c) => c.clone().into(),
-                            None => py.None(),
-                        },
-                        name,
-                        field_name: func_info.field_name,
-                        info_arg: func_info.info_arg,
+                        name: name.into(),
+                        info: func_info
+                            .info_arg
+                            .then(|| Box::new(InfoArg::new(py, config, func_info.field_name))),
                     }
                     .into(),
                 ))
@@ -85,10 +113,8 @@ macro_rules! impl_build {
 pub struct FunctionBeforeValidator {
     validator: Arc<CombinedValidator>,
     func: Py<PyAny>,
-    config: Py<PyAny>,
-    name: String,
-    field_name: Option<Py<PyString>>,
-    info_arg: bool,
+    name: Name,
+    info: Option<Box<InfoArg>>,
 }
 
 impl_build!(FunctionBeforeValidator, "function-before");
@@ -101,13 +127,8 @@ impl FunctionBeforeValidator {
         input: &(impl Input<'py> + ?Sized),
         state: &'s mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
-        let r = if self.info_arg {
-            let field_name = state
-                .field_name()
-                .cloned()
-                .map(Bound::unbind)
-                .or_else(|| self.field_name.clone());
-            let info = ValidationInfo::new(py, state, &self.config, field_name);
+        let r = if let Some(info_arg) = &self.info {
+            let info = info_arg.validation_info(py, state);
             self.func.call1(py, (input.to_object(py)?, info))
         } else {
             self.func.call1(py, (input.to_object(py)?,))
@@ -117,11 +138,7 @@ impl FunctionBeforeValidator {
     }
 }
 
-impl_py_gc_traverse!(FunctionBeforeValidator {
-    validator,
-    func,
-    config
-});
+impl_py_gc_traverse!(FunctionBeforeValidator { validator, func, info });
 
 impl Validator for FunctionBeforeValidator {
     fn validate<'py>(
@@ -158,10 +175,8 @@ impl Validator for FunctionBeforeValidator {
 pub struct FunctionAfterValidator {
     validator: Arc<CombinedValidator>,
     func: Py<PyAny>,
-    config: Py<PyAny>,
-    name: String,
-    field_name: Option<Py<PyString>>,
-    info_arg: bool,
+    name: Name,
+    info: Option<Box<InfoArg>>,
 }
 
 impl_build!(FunctionAfterValidator, "function-after");
@@ -175,13 +190,8 @@ impl FunctionAfterValidator {
         state: &mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
         let v = call(input, state)?;
-        let r = if self.info_arg {
-            let field_name = state
-                .field_name()
-                .cloned()
-                .map(Bound::unbind)
-                .or_else(|| self.field_name.clone());
-            let info = ValidationInfo::new(py, state, &self.config, field_name);
+        let r = if let Some(info_arg) = &self.info {
+            let info = info_arg.validation_info(py, state);
             self.func.call1(py, (v, info))
         } else {
             self.func.call1(py, (v,))
@@ -190,11 +200,7 @@ impl FunctionAfterValidator {
     }
 }
 
-impl_py_gc_traverse!(FunctionAfterValidator {
-    validator,
-    func,
-    config
-});
+impl_py_gc_traverse!(FunctionAfterValidator { validator, func, info });
 
 impl Validator for FunctionAfterValidator {
     fn validate<'py>(
@@ -230,10 +236,8 @@ impl Validator for FunctionAfterValidator {
 #[derive(Debug, Clone)]
 pub struct FunctionPlainValidator {
     func: Py<PyAny>,
-    config: Py<PyAny>,
-    name: String,
-    field_name: Option<Py<PyString>>,
-    info_arg: bool,
+    name: Name,
+    info: Option<Box<InfoArg>>,
 }
 
 impl BuildValidator for FunctionPlainValidator {
@@ -248,19 +252,16 @@ impl BuildValidator for FunctionPlainValidator {
         let function_info = destructure_function_schema(schema)?;
         Ok(CombinedValidator::FunctionPlain(Self {
             func: function_info.function.clone(),
-            config: match config {
-                Some(c) => c.clone().into(),
-                None => py.None(),
-            },
-            name: format!("function-plain[{}()]", function_name(function_info.function.bind(py))?),
-            field_name: function_info.field_name.clone(),
-            info_arg: function_info.info_arg,
+            name: format!("function-plain[{}()]", function_name(function_info.function.bind(py))?).into(),
+            info: function_info
+                .info_arg
+                .then(|| Box::new(InfoArg::new(py, config, function_info.field_name))),
         })
         .into())
     }
 }
 
-impl_py_gc_traverse!(FunctionPlainValidator { func, config });
+impl_py_gc_traverse!(FunctionPlainValidator { func, info });
 
 impl Validator for FunctionPlainValidator {
     fn validate<'py>(
@@ -269,13 +270,8 @@ impl Validator for FunctionPlainValidator {
         input: &(impl Input<'py> + ?Sized),
         state: &mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
-        let r = if self.info_arg {
-            let field_name = state
-                .field_name()
-                .cloned()
-                .map(Bound::unbind)
-                .or_else(|| self.field_name.clone());
-            let info = ValidationInfo::new(py, state, &self.config, field_name);
+        let r = if let Some(info_arg) = &self.info {
+            let info = info_arg.validation_info(py, state);
             self.func.call1(py, (input.to_object(py)?, info))
         } else {
             self.func.call1(py, (input.to_object(py)?,))
@@ -292,10 +288,8 @@ impl Validator for FunctionPlainValidator {
 pub struct FunctionWrapValidator {
     validator: Arc<CombinedValidator>,
     func: Py<PyAny>,
-    config: Py<PyAny>,
-    name: String,
-    field_name: Option<Py<PyString>>,
-    info_arg: bool,
+    name: Name,
+    info: Option<Box<InfoArg>>,
     hide_input_in_errors: bool,
     validation_error_cause: bool,
 }
@@ -316,13 +310,10 @@ impl BuildValidator for FunctionWrapValidator {
         Ok(CombinedValidator::FunctionWrap(Self {
             validator,
             func: function_info.function.clone(),
-            config: match config {
-                Some(c) => c.clone().into(),
-                None => py.None(),
-            },
-            name: format!("function-wrap[{}()]", function_name(function_info.function.bind(py))?),
-            field_name: function_info.field_name.clone(),
-            info_arg: function_info.info_arg,
+            name: format!("function-wrap[{}()]", function_name(function_info.function.bind(py))?).into(),
+            info: function_info
+                .info_arg
+                .then(|| Box::new(InfoArg::new(py, config, function_info.field_name))),
             hide_input_in_errors,
             validation_error_cause,
         })
@@ -338,13 +329,8 @@ impl FunctionWrapValidator {
         input: &(impl Input<'py> + ?Sized),
         state: &mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
-        let r = if self.info_arg {
-            let field_name = state
-                .field_name()
-                .cloned()
-                .map(Bound::unbind)
-                .or_else(|| self.field_name.clone());
-            let info = ValidationInfo::new(py, state, &self.config, field_name);
+        let r = if let Some(info_arg) = &self.info {
+            let info = info_arg.validation_info(py, state);
             self.func.call1(py, (input.to_object(py)?, handler, info))
         } else {
             self.func.call1(py, (input.to_object(py)?, handler))
@@ -353,11 +339,7 @@ impl FunctionWrapValidator {
     }
 }
 
-impl_py_gc_traverse!(FunctionWrapValidator {
-    validator,
-    func,
-    config
-});
+impl_py_gc_traverse!(FunctionWrapValidator { validator, func, info });
 
 impl Validator for FunctionWrapValidator {
     fn validate<'py>(

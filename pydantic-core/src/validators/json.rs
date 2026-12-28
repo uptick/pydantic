@@ -6,6 +6,7 @@ use pyo3::types::PyDict;
 
 use jiter::{FloatMode, JsonValue, PythonParse};
 
+use crate::common::name::Name;
 use crate::errors::{ErrorType, ErrorTypeDefaults, ValError, ValLineError, ValResult};
 use crate::input::{EitherBytes, Input, InputType, ValidationMatch};
 use crate::serializers::BytesMode;
@@ -17,7 +18,7 @@ use super::{BuildValidator, CombinedValidator, DefinitionsBuilder, ValidationSta
 #[derive(Debug)]
 pub struct JsonValidator {
     validator: Option<Arc<CombinedValidator>>,
-    name: String,
+    name: Name,
 }
 
 impl BuildValidator for JsonValidator {
@@ -43,7 +44,11 @@ impl BuildValidator for JsonValidator {
             Self::EXPECTED_TYPE,
             validator.as_ref().map_or("any", |v| v.get_name())
         );
-        Ok(CombinedValidator::Json(Self { validator, name }).into())
+        Ok(CombinedValidator::Json(Self {
+            validator,
+            name: name.into(),
+        })
+        .into())
     }
 }
 

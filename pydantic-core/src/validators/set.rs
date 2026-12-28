@@ -3,6 +3,7 @@ use std::sync::Arc;
 use pyo3::types::{PyDict, PySet};
 use pyo3::{IntoPyObjectExt, prelude::*};
 
+use crate::common::name::Name;
 use crate::errors::ValResult;
 use crate::input::{BorrowInput, ConsumeIterator, Input, ValidatedSet, validate_iter_to_set};
 use crate::tools::SchemaDict;
@@ -16,7 +17,7 @@ pub struct SetValidator {
     item_validator: Arc<CombinedValidator>,
     min_length: Option<usize>,
     max_length: Option<usize>,
-    name: String,
+    name: Name,
     fail_fast: bool,
 }
 
@@ -36,14 +37,14 @@ macro_rules! set_build {
             let max_length = schema.get_as(pyo3::intern!(py, "max_length"))?;
             let name = format!("{}[{}]", Self::EXPECTED_TYPE, inner_name);
             Ok(Arc::new(
-                Self {
+                Box::new(Self {
                     strict: crate::build_tools::is_strict(schema, config)?,
                     item_validator,
                     min_length: schema.get_as(pyo3::intern!(py, "min_length"))?,
                     max_length,
-                    name,
+                    name: name.into(),
                     fail_fast: schema.get_as(pyo3::intern!(py, "fail_fast"))?.unwrap_or(false),
-                }
+                })
                 .into(),
             ))
         }

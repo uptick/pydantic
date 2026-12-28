@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 use pyo3::types::PyDict;
 use pyo3::{IntoPyObjectExt, prelude::*};
 
+use crate::common::name::Name;
 use crate::errors::ValResult;
 use crate::input::{
     BorrowInput, ConsumeIterator, Input, MaxLengthCheck, ValidatedList, no_validator_iter_to_vec, validate_iter_to_vec,
@@ -17,7 +18,7 @@ pub struct ListValidator {
     item_validator: Option<Arc<CombinedValidator>>,
     min_length: Option<usize>,
     max_length: Option<usize>,
-    name: OnceLock<String>,
+    name: OnceLock<Name>,
     fail_fast: bool,
 }
 
@@ -126,14 +127,14 @@ impl BuildValidator for ListValidator {
     ) -> PyResult<Arc<CombinedValidator>> {
         let py = schema.py();
         let item_validator = get_items_schema(schema, config, definitions)?;
-        Ok(CombinedValidator::List(Self {
+        Ok(CombinedValidator::List(Box::new(Self {
             strict: crate::build_tools::is_strict(schema, config)?,
             item_validator,
             min_length: schema.get_as(pyo3::intern!(py, "min_length"))?,
             max_length: schema.get_as(pyo3::intern!(py, "max_length"))?,
             name: OnceLock::new(),
             fail_fast: schema.get_as(pyo3::intern!(py, "fail_fast"))?.unwrap_or(false),
-        })
+        }))
         .into())
     }
 }
@@ -187,14 +188,14 @@ impl Validator for ListValidator {
         //
         // Probably an opportunity for a future refactor
         match self.name.get() {
-            Some(s) => s.as_str(),
+            Some(s) => s,
             None => {
                 let name = self.item_validator.as_ref().map_or("any", |v| v.get_name());
                 if name == "..." {
                     // when inner name is not initialized yet, don't cache it here
                     "list[...]"
                 } else {
-                    self.name.get_or_init(|| format!("list[{name}]")).as_str()
+                    self.name.get_or_init(|| format!("list[{name}]").into())
                 }
             }
         }

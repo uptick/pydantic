@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use enum_dispatch::enum_dispatch;
 use jiter::{PartialMode, StringCacheMode};
@@ -12,6 +12,7 @@ use pyo3::{IntoPyObjectExt, prelude::*};
 use pyo3::{PyTraverseError, PyVisit, intern};
 
 use crate::build_tools::{ExtraBehavior, py_schema_error_type};
+use crate::common::interner::Interner;
 use crate::common::schema_source::SchemaSource;
 use crate::definitions::{Definitions, DefinitionsBuilder};
 use crate::errors::{LocItem, ValError, ValResult, ValidationError};
@@ -523,8 +524,12 @@ pub fn build_validator(
     // Read use_prebuilt from the definitions builder - this ensures all nested
     // validators respect the same setting as the top-level build
     let use_prebuilt = definitions.use_prebuilt();
-    build_validator_inner(schema, config, definitions, use_prebuilt)
+    VALIDATORS.get_or_build(schema.cast()?, config, definitions, true, |definitions| {
+        build_validator_inner(schema, config, definitions, use_prebuilt)
+    })
 }
+
+static VALIDATORS: LazyLock<Interner<CombinedValidator>> = LazyLock::new(Interner::new);
 
 fn build_validator_inner(
     schema: &Bound<'_, PyAny>,
@@ -736,23 +741,23 @@ impl<'a, 'py> Extra<'a, 'py> {
 #[enum_dispatch(PyGcTraverse)]
 pub enum CombinedValidator {
     // typed dict e.g. heterogeneous dicts or simply a model
-    TypedDict(typed_dict::TypedDictValidator),
+    TypedDict(Box<typed_dict::TypedDictValidator>),
     // unions
-    Union(union::UnionValidator),
+    Union(Box<union::UnionValidator>),
     TaggedUnion(Box<union::TaggedUnionValidator>),
     // nullables
     Nullable(nullable::NullableValidator),
     // create new model classes
     Model(model::ModelValidator),
-    ModelFields(model_fields::ModelFieldsValidator),
+    ModelFields(Box<model_fields::ModelFieldsValidator>),
     // dataclasses
-    DataclassArgs(dataclass::DataclassArgsValidator),
-    Dataclass(dataclass::DataclassValidator),
+    DataclassArgs(Box<dataclass::DataclassArgsValidator>),
+    Dataclass(Box<dataclass::DataclassValidator>),
     // named tuples
-    NamedTuple(named_tuple::NamedTupleValidator),
+    NamedTuple(Box<named_tuple::NamedTupleValidator>),
     // strings
     Str(string::StrValidator),
-    StrConstrained(string::StrConstrainedValidator),
+    StrConstrained(Box<string::StrConstrainedValidator>),
     // integers
     Int(int::IntValidator),
     ConstrainedInt(Box<int::ConstrainedIntValidator>),
@@ -760,27 +765,27 @@ pub enum CombinedValidator {
     Bool(bool::BoolValidator),
     // floats
     Float(float::FloatValidator),
-    ConstrainedFloat(float::ConstrainedFloatValidator),
+    ConstrainedFloat(Box<float::ConstrainedFloatValidator>),
     // decimals
-    Decimal(decimal::DecimalValidator),
+    Decimal(Box<decimal::DecimalValidator>),
     // fractions
-    Fraction(fraction::FractionValidator),
+    Fraction(Box<fraction::FractionValidator>),
     // lists
-    List(list::ListValidator),
+    List(Box<list::ListValidator>),
     // deques
-    Deque(deque::DequeValidator),
+    Deque(Box<deque::DequeValidator>),
     // sets - unique lists
-    Set(set::SetValidator),
+    Set(Box<set::SetValidator>),
     // tuples
-    Tuple(tuple::TupleValidator),
+    Tuple(Box<tuple::TupleValidator>),
     // dicts/objects (recursive)
-    Dict(dict::DictValidator),
+    Dict(Box<dict::DictValidator>),
     // frozendicts
-    FrozenDict(frozendict::FrozenDictValidator),
+    FrozenDict(Box<frozendict::FrozenDictValidator>),
     // ordered dicts
-    OrderedDict(ordered_dict::OrderedDictValidator),
+    OrderedDict(Box<ordered_dict::OrderedDictValidator>),
     // counters
-    Counter(counter::CounterValidator),
+    Counter(Box<counter::CounterValidator>),
     // None/null
     None(none::NoneValidator),
     // functions
@@ -797,10 +802,10 @@ pub enum CombinedValidator {
     // Ellipsis
     Ellipsis(ellipsis::EllipsisValidator),
     // enums
-    IntEnum(enum_::EnumValidator<enum_::IntEnumValidator>),
-    StrEnum(enum_::EnumValidator<enum_::StrEnumValidator>),
-    FloatEnum(enum_::EnumValidator<enum_::FloatEnumValidator>),
-    PlainEnum(enum_::EnumValidator<enum_::PlainEnumValidator>),
+    IntEnum(Box<enum_::EnumValidator<enum_::IntEnumValidator>>),
+    StrEnum(Box<enum_::EnumValidator<enum_::StrEnumValidator>>),
+    FloatEnum(Box<enum_::EnumValidator<enum_::FloatEnumValidator>>),
+    PlainEnum(Box<enum_::EnumValidator<enum_::PlainEnumValidator>>),
     // any
     Any(any::AnyValidator),
     // bytes
@@ -809,19 +814,19 @@ pub enum CombinedValidator {
     // dates
     Date(date::DateValidator),
     // times
-    Time(time::TimeValidator),
+    Time(Box<time::TimeValidator>),
     // datetimes
-    Datetime(datetime::DateTimeValidator),
+    Datetime(Box<datetime::DateTimeValidator>),
     // frozensets
-    FrozenSet(frozenset::FrozenSetValidator),
+    FrozenSet(Box<frozenset::FrozenSetValidator>),
     // timedelta
-    Timedelta(timedelta::TimeDeltaValidator),
+    Timedelta(Box<timedelta::TimeDeltaValidator>),
     // introspection types
     IsInstance(is_instance::IsInstanceValidator),
     IsSubclass(is_subclass::IsSubclassValidator),
     Callable(callable::CallableValidator),
     // arguments
-    Arguments(arguments::ArgumentsValidator),
+    Arguments(Box<arguments::ArgumentsValidator>),
     ArgumentsV3(arguments_v3::ArgumentsV3Validator),
     // default value
     WithDefault(with_default::WithDefaultValidator),
@@ -830,9 +835,9 @@ pub enum CombinedValidator {
     // lax or strict
     LaxOrStrict(lax_or_strict::LaxOrStrictValidator),
     // generator validators
-    Generator(generator::GeneratorValidator),
+    Generator(Box<generator::GeneratorValidator>),
     // custom error
-    CustomError(custom_error::CustomErrorValidator),
+    CustomError(Box<custom_error::CustomErrorValidator>),
     // json data
     Json(json::JsonValidator),
     // url types

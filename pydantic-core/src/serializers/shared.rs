@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::io::{self, Write};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use pyo3::exceptions::PyTypeError;
 use pyo3::pybacked::PyBackedStr;
@@ -17,6 +17,7 @@ use serde_json::ser::{Formatter, PrettyFormatter};
 
 use crate::build_tools::py_schema_err;
 use crate::build_tools::py_schema_error_type;
+use crate::common::interner::Interner;
 use crate::definitions::DefinitionsBuilder;
 use crate::py_gc::PyGcTraverse;
 use crate::serializers::SerMode;
@@ -88,9 +89,9 @@ combined_serializer! {
     enum_only: {
         // function type_serializers cannot be defined by type lookup, but must be members of `CombinedSerializer`,
         // hence they're here.
-        Function: super::type_serializers::function::FunctionPlainSerializer;
-        FunctionWrap: super::type_serializers::function::FunctionWrapSerializer;
-        Fields: super::fields::GeneralFieldsSerializer;
+        Function: Box<super::type_serializers::function::FunctionPlainSerializer>;
+        FunctionWrap: Box<super::type_serializers::function::FunctionWrapSerializer>;
+        Fields: Box<super::fields::GeneralFieldsSerializer>;
         // prebuilt serializers are manually constructed, and thus manually added to the `CombinedSerializer` enum
         Prebuilt: super::prebuilt::PrebuiltSerializer;
         // polymorphism trampoline is manually constructed to wrap models and dataclasses with
@@ -137,12 +138,12 @@ combined_serializer! {
         Set: super::type_serializers::set_frozenset::SetSerializer;
         FrozenSet: super::type_serializers::set_frozenset::FrozenSetSerializer;
         Generator: super::type_serializers::generator::GeneratorSerializer;
-        Dict: super::type_serializers::dict::DictSerializer;
-        FrozenDict: super::type_serializers::frozendict::FrozenDictSerializer;
-        OrderedDict: super::type_serializers::ordered_dict::OrderedDictSerializer;
-        Counter: super::type_serializers::counter::CounterSerializer;
+        Dict: Box<super::type_serializers::dict::DictSerializer>;
+        FrozenDict: Box<super::type_serializers::frozendict::FrozenDictSerializer>;
+        OrderedDict: Box<super::type_serializers::ordered_dict::OrderedDictSerializer>;
+        Counter: Box<super::type_serializers::counter::CounterSerializer>;
         Model: super::type_serializers::model::ModelSerializer;
-        Dataclass: super::type_serializers::dataclass::DataclassSerializer;
+        Dataclass: Box<super::type_serializers::dataclass::DataclassSerializer>;
         Url: super::type_serializers::url::UrlSerializer;
         MultiHostUrl: super::type_serializers::url::MultiHostUrlSerializer;
         Uuid: super::type_serializers::uuid::UuidSerializer;
@@ -153,18 +154,20 @@ combined_serializer! {
         Json: super::type_serializers::json::JsonSerializer;
         JsonOrPython: super::type_serializers::json_or_python::JsonOrPythonSerializer;
         Union: super::type_serializers::union::UnionSerializer;
-        TaggedUnion: super::type_serializers::union::TaggedUnionSerializer;
+        TaggedUnion: Box<super::type_serializers::union::TaggedUnionSerializer>;
         Literal: super::type_serializers::literal::LiteralSerializer;
         MissingSentinel: super::type_serializers::missing_sentinel::MissingSentinelSerializer;
         Ellipsis: super::type_serializers::ellipsis::EllipsisSerializer;
         Enum: super::type_serializers::enum_::EnumSerializer;
-        Recursive: super::type_serializers::definitions::DefinitionRefSerializer;
-        Tuple: super::type_serializers::tuple::TupleSerializer;
+        Recursive: Box<super::type_serializers::definitions::DefinitionRefSerializer>;
+        Tuple: Box<super::type_serializers::tuple::TupleSerializer>;
         Complex: super::type_serializers::complex::ComplexSerializer;
-        TypedDict: super::type_serializers::typed_dict::TypedDictSerializer;
-        NamedTuple: super::type_serializers::named_tuple::NamedTupleSerializer;
+        TypedDict: Box<super::type_serializers::typed_dict::TypedDictSerializer>;
+        NamedTuple: Box<super::type_serializers::named_tuple::NamedTupleSerializer>;
     }
 }
+
+static SERIALIZERS: LazyLock<Interner<CombinedSerializer>> = LazyLock::new(Interner::new);
 
 impl CombinedSerializer {
     fn _build(
@@ -269,6 +272,15 @@ impl CombinedSerializer {
         }
     }
 
+    /// Whether this is a serializer defined with `@field_serializer`.
+    pub fn is_field_serializer(&self) -> bool {
+        match self {
+            Self::Function(serializer) => serializer.is_field_serializer,
+            Self::FunctionWrap(serializer) => serializer.is_field_serializer,
+            _ => false,
+        }
+    }
+
     /// Main recursive way to call serializers, supports possible recursive type inference by
     /// switching to type inference mode eagerly.
     pub fn to_python<'py>(
@@ -350,8 +362,10 @@ impl BuildSerializer for CombinedSerializer {
         // Read use_prebuilt from the definitions builder - this ensures all nested
         // serializers respect the same setting as the top-level build
         let use_prebuilt = definitions.use_prebuilt();
-        let serializer = Self::_build(schema, config, definitions, use_prebuilt)?;
-        Self::maybe_wrap_in_polymorphism_trampoline(serializer, schema)
+        SERIALIZERS.get_or_build(schema, config, definitions, false, |definitions| {
+            let serializer = Self::_build(schema, config, definitions, use_prebuilt)?;
+            Self::maybe_wrap_in_polymorphism_trampoline(serializer, schema)
+        })
     }
 }
 
@@ -452,6 +466,64 @@ pub(crate) trait TypeSerializer: Send + Sync + Debug {
 
     fn get_default(&self, _py: Python) -> PyResult<Option<Py<PyAny>>> {
         Ok(None)
+    }
+}
+
+/// Serializers which are much larger than the rest are stored boxed in `CombinedSerializer`, so that they don't inflate
+/// the size of *every* serializer node.
+impl<T: BuildSerializer> BuildSerializer for Box<T> {
+    const EXPECTED_TYPE: &'static str = T::EXPECTED_TYPE;
+
+    fn build(
+        schema: &Bound<'_, PyDict>,
+        config: Option<&Bound<'_, PyDict>>,
+        definitions: &mut DefinitionsBuilder<Arc<CombinedSerializer>>,
+    ) -> PyResult<Arc<CombinedSerializer>> {
+        T::build(schema, config, definitions)
+    }
+}
+
+impl<T: TypeSerializer> TypeSerializer for Box<T> {
+    fn to_python<'py>(&self, value: &Bound<'py, PyAny>, state: &mut SerializationState<'py>) -> PyResult<Py<PyAny>> {
+        (**self).to_python(value, state)
+    }
+
+    fn json_key<'a, 'py>(
+        &self,
+        key: &'a Bound<'py, PyAny>,
+        state: &mut SerializationState<'py>,
+    ) -> PyResult<Cow<'a, str>> {
+        (**self).json_key(key, state)
+    }
+
+    fn invalid_as_json_key<'a, 'py>(
+        &self,
+        key: &'a Bound<'py, PyAny>,
+        state: &mut SerializationState<'py>,
+        expected_type: &'static str,
+    ) -> PyResult<Cow<'a, str>> {
+        (**self).invalid_as_json_key(key, state, expected_type)
+    }
+
+    fn serde_serialize<'py, S: serde::ser::Serializer>(
+        &self,
+        value: &Bound<'py, PyAny>,
+        serializer: S,
+        state: &mut SerializationState<'py>,
+    ) -> Result<S::Ok, S::Error> {
+        (**self).serde_serialize(value, serializer, state)
+    }
+
+    fn get_name(&self) -> &str {
+        (**self).get_name()
+    }
+
+    fn retry_with_lax_check(&self) -> bool {
+        (**self).retry_with_lax_check()
+    }
+
+    fn get_default(&self, py: Python) -> PyResult<Option<Py<PyAny>>> {
+        (**self).get_default(py)
     }
 }
 

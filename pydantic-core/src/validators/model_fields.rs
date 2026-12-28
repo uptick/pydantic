@@ -15,6 +15,7 @@ use smallvec::SmallVec;
 
 use crate::build_tools::py_schema_err;
 use crate::build_tools::{ExtraBehavior, is_strict, schema_or_config_same};
+use crate::common::name::Name;
 use crate::errors::LocItem;
 use crate::errors::{ErrorType, ErrorTypeDefaults, ValError, ValLineError, ValResult};
 use crate::input::ConsumeIterator;
@@ -31,7 +32,6 @@ use super::{BuildValidator, CombinedValidator, DefinitionsBuilder, ValidationSta
 
 #[derive(Debug)]
 struct Field {
-    name: PyBackedStr,
     lookup_path_collection: LookupPathCollection,
     validator: Arc<CombinedValidator>,
     frozen: bool,
@@ -39,10 +39,16 @@ struct Field {
 
 impl_py_gc_traverse!(Field { validator });
 
+impl Field {
+    fn name(&self) -> &PyBackedStr {
+        self.lookup_path_collection.name()
+    }
+}
+
 #[derive(Debug)]
 pub struct ModelFieldsValidator {
     fields: Vec<Field>,
-    model_name: String,
+    model_name: Name,
     extra_behavior: ExtraBehavior,
     extras_validator: Option<Arc<CombinedValidator>>,
     extras_keys_validator: Option<Arc<CombinedValidator>>,
@@ -100,10 +106,9 @@ impl BuildValidator for ModelFieldsValidator {
             };
 
             let validation_alias = field_info.get_as(intern!(py, "validation_alias"))?;
-            let lookup_path_collection = LookupPathCollection::new(validation_alias, name.clone())?;
+            let lookup_path_collection = LookupPathCollection::new(validation_alias, name)?;
 
             fields.push(Field {
-                name,
                 lookup_path_collection,
                 validator,
                 frozen: field_info.get_as::<bool>(intern!(py, "frozen"))?.unwrap_or(false),
@@ -112,9 +117,9 @@ impl BuildValidator for ModelFieldsValidator {
 
         let lookup = LookupTree::from_fields(&fields, |field| &field.lookup_path_collection);
 
-        Ok(CombinedValidator::ModelFields(Self {
+        Ok(CombinedValidator::ModelFields(Box::new(Self {
             fields,
-            model_name,
+            model_name: model_name.into(),
             extra_behavior,
             extras_validator,
             extras_keys_validator,
@@ -124,7 +129,7 @@ impl BuildValidator for ModelFieldsValidator {
             lookup,
             validate_by_alias: config.get_as(intern!(py, "validate_by_alias"))?,
             validate_by_name: config.get_as(intern!(py, "validate_by_name"))?,
-        })
+        }))
         .into())
     }
 }
@@ -185,16 +190,16 @@ impl Validator for ModelFieldsValidator {
         let new_data = {
             let state = &mut state.scoped_set_data(Some(data_dict));
 
-            if let Some(field) = self.fields.iter().find(|f| &*f.name == field_name) {
+            if let Some(field) = self.fields.iter().find(|f| &**f.name() == field_name) {
                 if field.frozen {
                     return Err(ValError::new_with_loc(
                         ErrorTypeDefaults::FrozenField,
                         field_value,
-                        &*field.name,
+                        &**field.name(),
                     ));
                 }
 
-                let state = &mut state.scoped_set_field_name(Some(field.name.as_py_str().bind(py).clone()));
+                let state = &mut state.scoped_set_field_name(Some(field.name().as_py_str().bind(py).clone()));
 
                 prepare_result(field.validator.validate(py, field_value, state))?
             } else {
@@ -226,13 +231,13 @@ impl Validator for ModelFieldsValidator {
             ExtraBehavior::Allow => {
                 let non_extra_data = PyDict::new(py);
                 self.fields.iter().try_for_each(|f| -> PyResult<()> {
-                    let Some(popped_value) = new_data.get_item(&f.name)? else {
+                    let Some(popped_value) = new_data.get_item(f.name())? else {
                         // field not present in __dict__ for some reason; let the rest of the
                         // validation pipeline handle it later
                         return Ok(());
                     };
-                    new_data.del_item(&f.name)?;
-                    non_extra_data.set_item(&f.name, popped_value)?;
+                    new_data.del_item(f.name())?;
+                    non_extra_data.set_item(f.name(), popped_value)?;
                     Ok(())
                 })?;
                 let new_extra = new_data.copy()?;
@@ -303,7 +308,7 @@ impl ModelFieldsValidator {
                 return Err(ValError::new(
                     ErrorType::ModelType {
                         context: None,
-                        class_name: self.model_name.clone(),
+                        class_name: self.model_name.to_string(),
                     },
                     input,
                 ));
@@ -320,7 +325,7 @@ impl ModelFieldsValidator {
                             ErrorType::DictType { .. } => {
                                 let mut e = e;
                                 e.error_type = ErrorType::ModelType {
-                                    class_name: self.model_name.clone(),
+                                    class_name: self.model_name.to_string(),
                                     context: None,
                                 };
                                 e
@@ -396,7 +401,7 @@ impl ModelFieldsValidator {
                 Ok(field_input) => field_input,
                 Err(ValError::LineErrors(line_errors)) => {
                     for err in line_errors {
-                        state.errors.push(err.with_outer_location(field.name.clone()));
+                        state.errors.push(err.with_outer_location(field.name().clone()));
                     }
                     continue;
                 }
@@ -505,8 +510,17 @@ impl ModelFieldsValidator {
 
         match &self.lookup {
             LookupTree::NoAliases(lookup) => {
+                // The keys are usually in the order of the fields, so check the next field before looking up the key:
+                let mut next_index = 0;
                 for (key, value) in &**json_object {
-                    if let Some(&index) = lookup.get(key.as_ref()) {
+                    let index = match self.fields.get(next_index) {
+                        Some(field) if &**field.name() == key.as_ref() => Some(next_index),
+                        _ => lookup
+                            .get(key.as_ref(), |index| self.fields[index as usize].name())
+                            .map(|index| index as usize),
+                    };
+                    if let Some(index) = index {
+                        next_index = index + 1;
                         field_inputs[index] = Some((LookupFieldInfo::by_name(index), value));
                     } else if let Some(extra) = &mut possible_extra {
                         extra.insert(key.as_ref(), (value, false));
@@ -517,8 +531,10 @@ impl ModelFieldsValidator {
                 for (key, value) in &**json_object {
                     let mut might_be_extra = possible_extra.is_some();
                     let key = key.as_ref();
-                    for field_info in lookup.get(key) {
-                        if offer_field_input(&mut field_inputs, field_info, value, state.lookup_type)
+                    for field_info in lookup.get_all(key, |info| {
+                        info.first_key(&self.fields, |field| &field.lookup_path_collection)
+                    }) {
+                        if offer_field_input(&mut field_inputs, &field_info, value, state.lookup_type)
                             && field_info
                                 .lookup_priority
                                 .is_maximum_priority_for_lookup_type(state.lookup_type)
@@ -616,13 +632,13 @@ impl<'py> ModelFieldsValidationState<'_, '_, 'py> {
     ) -> ValResult<()> {
         let state = &mut self
             .state
-            .scoped_set_field_name(Some(field.name.as_py_str().bind(py).clone()));
+            .scoped_set_field_name(Some(field.name().as_py_str().bind(py).clone()));
 
         if let Some((lookup_path, value)) = field_input {
             match field.validator.validate(py, value.borrow_input(), state) {
                 Ok(value) => {
-                    self.model_dict.set_item(&field.name, value)?;
-                    self.fields_set.add(&field.name)?;
+                    self.model_dict.set_item(field.name(), value)?;
+                    self.fields_set.add(field.name())?;
                     self.fields_set_count += 1;
                     return Ok(());
                 }
@@ -637,7 +653,7 @@ impl<'py> ModelFieldsValidationState<'_, '_, 'py> {
                     state.has_field_error = true;
                     for err in line_errors {
                         self.errors
-                            .push(lookup_path.apply_error_loc(err, self.loc_by_alias, &field.name));
+                            .push(lookup_path.apply_error_loc(err, self.loc_by_alias, field.name()));
                     }
                     return Ok(());
                 }
@@ -645,10 +661,10 @@ impl<'py> ModelFieldsValidationState<'_, '_, 'py> {
         }
 
         // No value, or `UseDefault` raised, try default pathway
-        match field.validator.default_value(py, Some(field.name.as_str()), state) {
+        match field.validator.default_value(py, Some(field.name().as_str()), state) {
             Ok(Some(value)) => {
                 // Default value exists, and passed validation if required
-                self.model_dict.set_item(&field.name, value)?;
+                self.model_dict.set_item(field.name(), value)?;
                 Ok(())
             }
             Ok(None) => {

@@ -10,6 +10,7 @@ use serde::ser::SerializeMap;
 
 use crate::build_tools::py_schema_err;
 use crate::common::frozendict::{FROZENDICT_AVAILABLE, as_frozendict, new_frozendict};
+use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
 use crate::serializers::extra::IncludeExclude;
@@ -27,7 +28,7 @@ pub struct FrozenDictSerializer {
     value_serializer: Arc<CombinedSerializer>,
     // isize because we look up include exclude via `.hash()` which returns an isize
     filter: SchemaFilter<isize>,
-    name: String,
+    name: Name,
 }
 
 impl BuildSerializer for FrozenDictSerializer {
@@ -64,12 +65,12 @@ impl BuildSerializer for FrozenDictSerializer {
             key_serializer.get_name(),
             value_serializer.get_name()
         );
-        Ok(CombinedSerializer::FrozenDict(Self {
+        Ok(CombinedSerializer::FrozenDict(Box::new(Self {
             key_serializer,
             value_serializer,
             filter,
-            name,
-        })
+            name: name.into(),
+        }))
         .into())
     }
 }
