@@ -28,6 +28,7 @@ def create_schema_validator(
     config: CoreConfig | None = None,
     plugin_settings: dict[str, Any] | None = None,
     _use_prebuilt: bool = True,
+    _schema_owner: Any = None,
 ) -> SchemaValidator | PluggableSchemaValidator:
     """Create a `SchemaValidator` or `PluggableSchemaValidator` if plugins are installed.
 
@@ -50,7 +51,7 @@ def create_schema_validator(
             _use_prebuilt=_use_prebuilt,
         )
     else:
-        return SchemaValidator(schema, config, _use_prebuilt=_use_prebuilt)
+        return SchemaValidator(schema, config, _use_prebuilt=_use_prebuilt, _schema_owner=_schema_owner)
 
 
 class PluggableSchemaValidator:

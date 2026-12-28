@@ -22,7 +22,16 @@ from typing_extensions import ParamSpec, TypeForm, is_typeddict
 from pydantic.errors import PydanticUserError
 from pydantic.main import BaseModel, IncEx
 
-from ._internal import _config, _generate_schema, _mock_val_ser, _namespace_utils, _repr, _typing_extra, _utils
+from ._internal import (
+    _config,
+    _generate_schema,
+    _lazy_core_schema,
+    _mock_val_ser,
+    _namespace_utils,
+    _repr,
+    _typing_extra,
+    _utils,
+)
 from .config import ConfigDict, ExtraValues
 from .errors import PydanticUndefinedAnnotation
 from .json_schema import (
@@ -152,7 +161,7 @@ class TypeAdapter(Generic[T]):
         But at the very least this behavior is _subtly_ different from `BaseModel`'s.
     """
 
-    core_schema: CoreSchema
+    _core_schema: CoreSchema | _lazy_core_schema.LazyCoreSchema[Any]
     validator: SchemaValidator | PluggableSchemaValidator
     serializer: SchemaSerializer
     pydantic_complete: bool
@@ -204,6 +213,8 @@ class TypeAdapter(Generic[T]):
                 localns = {}
             parent_namespace = localns
 
+        # Used to generate the core schema again (see `_init_core_attrs()`):
+        self._globalns = globalns
         self._module_name = module or cast(str, globalns.get('__name__', ''))
         self._init_core_attrs(
             ns_resolver=_namespace_utils.NsResolver(
@@ -248,7 +259,7 @@ class TypeAdapter(Generic[T]):
             return False
 
         try:
-            self.core_schema = _getattr_no_parents(self._type, '__pydantic_core_schema__')
+            self._core_schema = _getattr_no_parents(self._type, '__pydantic_core_schema__')
             self.validator = _getattr_no_parents(self._type, '__pydantic_validator__')
             self.serializer = _getattr_no_parents(self._type, '__pydantic_serializer__')
 
@@ -256,7 +267,7 @@ class TypeAdapter(Generic[T]):
             # to repeat all of the namespace fetching logic that we've already done
             # so we simply skip to the block below that does the actual schema generation
             if (
-                isinstance(self.core_schema, _mock_val_ser.MockCoreSchema)
+                isinstance(self._core_schema, _mock_val_ser.MockCoreSchema)
                 or isinstance(self.validator, _mock_val_ser.MockValSer)
                 or isinstance(self.serializer, _mock_val_ser.MockValSer)
             ):
@@ -275,26 +286,44 @@ class TypeAdapter(Generic[T]):
                 return False
 
             try:
-                self.core_schema = schema_generator.clean_schema(core_schema)
+                self._core_schema = schema_generator.clean_schema(core_schema)
             except _generate_schema.InvalidSchemaError:
                 _mock_val_ser.set_type_adapter_mocks(self)
                 return False
 
             core_config = config_wrapper.core_config(None)
+            schema_owner = None
+            validator_schema = self._core_schema
+            if not force and not isinstance(self._type, types.FunctionType) and not ns_resolver.parent_namespace_used:
+                # Don't keep the schema alive:
+                schema_owner = self
+                self._core_schema = _lazy_core_schema.LazyAdapterCoreSchema(self, validator_schema)
 
             self.validator = create_schema_validator(
-                schema=self.core_schema,
+                schema=validator_schema,
                 schema_type=self._type,
                 schema_type_module=self._module_name,
                 schema_type_name=str(self._type),
                 schema_kind='TypeAdapter',
                 config=core_config,
                 plugin_settings=config_wrapper.plugin_settings,
+                _schema_owner=schema_owner,
             )
-            self.serializer = SchemaSerializer(self.core_schema, core_config)
+            self.serializer = SchemaSerializer(validator_schema, core_config, _schema_owner=schema_owner)
 
         self.pydantic_complete = True
         return True
+
+    @property
+    def core_schema(self) -> CoreSchema:
+        """The core schema for the type."""
+        if isinstance(self._core_schema, _lazy_core_schema.LazyCoreSchema):
+            return self._core_schema.resolve()
+        return self._core_schema
+
+    @core_schema.setter
+    def core_schema(self, value: CoreSchema) -> None:
+        self._core_schema = value
 
     @property
     def _defer_build(self) -> bool:

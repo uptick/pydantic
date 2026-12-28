@@ -7,6 +7,7 @@ use pyo3::types::{PyBytes, PyDict, PyTuple, PyType};
 use pyo3::{PyTraverseError, PyVisit};
 use type_serializers::any::AnySerializer;
 
+use crate::common::schema_source::SchemaSource;
 use crate::definitions::{Definitions, DefinitionsBuilder};
 use crate::py_gc::PyGcTraverse;
 
@@ -43,27 +44,25 @@ pub struct SchemaSerializer {
     definitions: Definitions<Arc<CombinedSerializer>>,
     expected_json_size: AtomicUsize,
     config: SerializationConfig,
-    // References to the Python schema and config objects are saved to enable
-    // reconstructing the object for pickle support (see `__reduce__`).
-    py_schema: Py<PyDict>,
-    py_config: Option<Py<PyDict>>,
+    // Used to reconstruct the object for pickle support (see `__reduce__`).
+    source: SchemaSource,
 }
 
 impl_py_gc_traverse!(SchemaSerializer {
     serializer,
     definitions,
-    py_schema,
-    py_config,
+    source,
 });
 
 #[pymethods]
 impl SchemaSerializer {
     #[new]
-    #[pyo3(signature = (schema, config=None, _use_prebuilt=true))]
+    #[pyo3(signature = (schema, config=None, _use_prebuilt=true, _schema_owner=None))]
     pub fn py_new(
         schema: Bound<'_, PyDict>,
         config: Option<&Bound<'_, PyDict>>,
         _use_prebuilt: bool,
+        _schema_owner: Option<Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         // use_prebuilt=true by default, but false during rebuilds to avoid stale references
         // to old serializers (see https://github.com/pydantic/pydantic/issues/12446)
@@ -74,11 +73,7 @@ impl SchemaSerializer {
             definitions: definitions_builder.finish()?,
             expected_json_size: AtomicUsize::new(1024),
             config: SerializationConfig::from_config(config)?,
-            py_schema: schema.into(),
-            py_config: match config {
-                Some(c) if !c.is_empty() => Some(c.clone().into()),
-                _ => None,
-            },
+            source: SchemaSource::new(&schema, config, _schema_owner),
         })
     }
 
@@ -194,9 +189,7 @@ impl SchemaSerializer {
     }
 
     pub fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {
-        // Passing _use_prebuilt=false avoids reusing prebuilt serializers when unpickling
-        let init_args = (&slf.get().py_schema, &slf.get().py_config, false).into_pyobject(slf.py())?;
-        Ok((slf.get_type(), init_args))
+        slf.get().source.reduce(slf.get_type())
     }
 
     pub fn __repr__(&self) -> String {

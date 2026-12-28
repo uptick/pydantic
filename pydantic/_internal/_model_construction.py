@@ -35,6 +35,7 @@ from ._fields import (
 from ._generate_schema import GenerateSchema, InvalidSchemaError
 from ._generics import PydanticGenericMetadata, get_model_typevars_map
 from ._import_utils import import_cached_base_model, import_cached_field_info
+from ._lazy_core_schema import LazyCoreSchema, can_generate_again
 from ._mock_val_ser import set_model_mocks
 from ._namespace_utils import NsResolver
 from ._signature import generate_pydantic_signature
@@ -646,7 +647,10 @@ def complete_model_class(
 
     set_deprecated_descriptors(cls)
 
-    cls.__pydantic_core_schema__ = schema
+    # Classes for which the schema can be generated again don't keep it alive:
+    lazy_schema = LazyCoreSchema(cls, schema) if can_generate_again(cls, ns_resolver) else None
+    cls.__pydantic_core_schema__ = schema if lazy_schema is None else lazy_schema  # pyright: ignore[reportAttributeAccessIssue]
+    schema_owner = None if lazy_schema is None else cls
 
     cls.__pydantic_validator__ = create_schema_validator(
         schema,
@@ -657,8 +661,11 @@ def complete_model_class(
         core_config,
         config_wrapper.plugin_settings,
         _use_prebuilt=not is_force_rebuild,
+        _schema_owner=schema_owner,
     )
-    cls.__pydantic_serializer__ = SchemaSerializer(schema, core_config, _use_prebuilt=not is_force_rebuild)
+    cls.__pydantic_serializer__ = SchemaSerializer(
+        schema, core_config, _use_prebuilt=not is_force_rebuild, _schema_owner=schema_owner
+    )
 
     # set __signature__ attr only for model class, but not for its instances
     # (because instances can define `__call__`, and `inspect.signature` shouldn't

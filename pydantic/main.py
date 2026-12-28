@@ -40,6 +40,7 @@ from ._internal import (
     _fields,
     _forward_ref,
     _generics,
+    _lazy_core_schema,
     _mock_val_ser,
     _model_construction,
     _namespace_utils,
@@ -900,9 +901,9 @@ class BaseModel(metaclass=_model_construction.ModelMetaclass):
             stacklevel=2,
         )
         # Logic copied over from `GenerateSchema._model_schema`:
-        schema = cls.__dict__.get('__pydantic_core_schema__')
-        if schema is not None and not isinstance(schema, _mock_val_ser.MockCoreSchema):
-            return cls.__pydantic_core_schema__
+        schema = _lazy_core_schema.existing_core_schema(cls)
+        if schema is not None:
+            return schema
 
         return handler(source)
 

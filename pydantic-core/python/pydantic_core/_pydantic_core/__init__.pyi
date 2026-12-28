@@ -76,16 +76,18 @@ class SchemaValidator:
     # note: pyo3 currently supports __new__, but not __init__, though we include __init__ stubs
     # and docstrings here (and in the following classes) for documentation purposes
 
-    def __init__(self, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True) -> None:
+    def __init__(self, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None) -> None:
         """Initializes the `SchemaValidator`.
 
         Arguments:
             schema: The `CoreSchema` to use for validation.
             config: Optionally a [`CoreConfig`][pydantic_core.core_schema.CoreConfig] to configure validation.
             _use_prebuilt: Whether to use pre-built validators (False during rebuilds to avoid stale references).
+            _schema_owner: The class or type adapter the schema was generated for, if it can be generated again. In this
+                case, the schema isn't kept alive.
         """
 
-    def __new__(cls, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True) -> Self: ...
+    def __new__(cls, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None) -> Self: ...
     @property
     def title(self) -> str:
         """
@@ -301,16 +303,18 @@ class SchemaSerializer:
     `CombinedSerializer` which may in turn own more `CombinedSerializer`s which make up the full schema serializer.
     """
 
-    def __init__(self, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True) -> None:
+    def __init__(self, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None) -> None:
         """Initializes the `SchemaSerializer`.
 
         Arguments:
             schema: The `CoreSchema` to use for serialization.
             config: Optionally a [`CoreConfig`][pydantic_core.core_schema.CoreConfig] to configure serialization.
             _use_prebuilt: Whether to use pre-built validators (False during rebuilds to avoid stale references).
+            _schema_owner: The class or type adapter the schema was generated for, if it can be generated again. In this
+                case, the schema isn't kept alive.
         """
 
-    def __new__(cls, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True) -> Self: ...
+    def __new__(cls, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None) -> Self: ...
     def to_python(
         self,
         value: Any,

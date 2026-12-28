@@ -12,6 +12,7 @@ use pyo3::{IntoPyObjectExt, prelude::*};
 use pyo3::{PyTraverseError, PyVisit, intern};
 
 use crate::build_tools::{ExtraBehavior, py_schema_error_type};
+use crate::common::schema_source::SchemaSource;
 use crate::definitions::{Definitions, DefinitionsBuilder};
 use crate::errors::{LocItem, ValError, ValResult, ValidationError};
 use crate::input::{Input, InputType, StringMapping};
@@ -119,10 +120,8 @@ impl PySome {
 pub struct SchemaValidator {
     validator: Arc<CombinedValidator>,
     definitions: Definitions<Arc<CombinedValidator>>,
-    // References to the Python schema and config objects are saved to enable
-    // reconstructing the object for cloudpickle support (see `__reduce__`).
-    py_schema: Py<PyAny>,
-    py_config: Option<Py<PyDict>>,
+    // Used to reconstruct the object for cloudpickle support (see `__reduce__`).
+    source: SchemaSource,
     #[pyo3(get)]
     title: Py<PyAny>,
     hide_input_in_errors: bool,
@@ -133,19 +132,19 @@ pub struct SchemaValidator {
 impl_py_gc_traverse!(SchemaValidator {
     validator,
     definitions,
-    py_schema,
-    py_config,
+    source,
 });
 
 #[pymethods]
 impl SchemaValidator {
     #[new]
-    #[pyo3(signature = (schema, config=None, _use_prebuilt=true))]
+    #[pyo3(signature = (schema, config=None, _use_prebuilt=true, _schema_owner=None))]
     pub fn py_new(
         py: Python,
         schema: &Bound<'_, PyAny>,
         config: Option<&Bound<'_, PyDict>>,
         _use_prebuilt: bool,
+        _schema_owner: Option<Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         // _use_prebuilt=true by default, but false during rebuilds to avoid stale references
         // to old validators (see pydantic-core issue #1894)
@@ -153,11 +152,6 @@ impl SchemaValidator {
 
         let validator = build_validator(schema, config, &mut definitions_builder)?;
         let definitions = definitions_builder.finish()?;
-        let py_schema = schema.clone().unbind();
-        let py_config = match config {
-            Some(c) if !c.is_empty() => Some(c.clone().into()),
-            _ => None,
-        };
         let config_title = match config {
             Some(c) => c.get_item("title")?,
             None => None,
@@ -174,8 +168,7 @@ impl SchemaValidator {
         Ok(Self {
             validator,
             definitions,
-            py_schema,
-            py_config,
+            source: SchemaSource::new(schema, config, _schema_owner),
             title,
             hide_input_in_errors,
             validation_error_cause,
@@ -407,9 +400,7 @@ impl SchemaValidator {
     }
 
     pub fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {
-        // Passing _use_prebuilt=false avoids reusing prebuilt serializers when unpickling
-        let init_args = (&slf.get().py_schema, &slf.get().py_config, false).into_pyobject(slf.py())?;
-        Ok((slf.get_type(), init_args))
+        slf.get().source.reduce(slf.get_type())
     }
 
     pub fn __repr__(&self, py: Python) -> String {

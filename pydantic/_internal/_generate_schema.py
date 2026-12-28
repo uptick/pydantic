@@ -111,6 +111,7 @@ from ._fields import (
 from ._forward_ref import PydanticRecursiveRef
 from ._generics import get_model_typevars_map, get_standard_typevars_map, replace_types
 from ._import_utils import import_cached_base_model, import_cached_field_info
+from ._lazy_core_schema import existing_core_schema
 from ._mock_val_ser import MockCoreSchema
 from ._namespace_utils import NamespacesTuple, NsResolver
 from ._schema_gather import MissingDefinitionError, gather_schemas_for_cleaning
@@ -890,8 +891,8 @@ class GenerateSchema:
             if maybe_schema is not None:
                 return maybe_schema
 
-            schema = cls.__dict__.get('__pydantic_core_schema__')
-            if schema is not None and not isinstance(schema, MockCoreSchema):
+            schema = existing_core_schema(cls)
+            if schema is not None:
                 if schema['type'] == 'definitions':
                     schema = self.defs.unpack_definitions(schema)
                 ref = get_ref(schema)

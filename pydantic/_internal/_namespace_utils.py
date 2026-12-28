@@ -29,6 +29,9 @@ This namespace type is expected as the `locals` argument during annotations eval
 _TypeVarLike: TypeAlias = 'TypeVar | ParamSpec | TypeVarTuple'
 
 
+_MISSING = object()
+
+
 class NamespacesTuple(NamedTuple):
     """A tuple of globals and locals to be used during annotations evaluation.
 
@@ -85,8 +88,9 @@ class LazyLocalNamespace(Mapping[str, Any]):
         ```
     """
 
-    def __init__(self, *namespaces: MappingNamespace) -> None:
+    def __init__(self, *namespaces: MappingNamespace, ns_resolver: NsResolver | None = None) -> None:
         self._namespaces = namespaces
+        self._ns_resolver = ns_resolver
 
     @cached_property
     def data(self) -> dict[str, Any]:
@@ -101,7 +105,10 @@ class LazyLocalNamespace(Mapping[str, Any]):
         return len(self.data)
 
     def __getitem__(self, key: str) -> Any:
-        return self.data[key]
+        value = self.data[key]
+        if self._ns_resolver is not None:
+            self._ns_resolver.track_parent_namespace(key, value)
+        return value
 
     def __contains__(self, key: object) -> bool:
         return key in self.data
@@ -235,6 +242,12 @@ class NsResolver:
         self._base_ns_tuple = namespaces_tuple or NamespacesTuple({}, {})
         self._parent_ns = parent_namespace
         self._types_stack: list[type[Any] | TypeAliasType] = []
+        self.parent_namespace_used: bool = False
+        """Whether an annotation was resolved using the parent namespace."""
+
+    def track_parent_namespace(self, key: str, value: Any) -> None:
+        if not self.parent_namespace_used and self._parent_ns and self._parent_ns.get(key, _MISSING) is value:
+            self.parent_namespace_used = True
 
     @cached_property
     def types_namespace(self) -> NamespacesTuple:
@@ -250,6 +263,10 @@ class NsResolver:
             #     # An optional parent namespace that will be added to the locals with the lowest priority
             #     locals_list: list[MappingNamespace] = [self._parent_ns, self._base_ns_tuple.locals]
             #     return NamespacesTuple(self._base_ns_tuple.globals, LazyLocalNamespace(*locals_list))
+            if self._parent_ns and self._base_ns_tuple.locals is self._parent_ns:
+                return NamespacesTuple(
+                    self._base_ns_tuple.globals, LazyLocalNamespace(self._parent_ns, ns_resolver=self)
+                )
             return self._base_ns_tuple
 
         typ = self._types_stack[-1]
@@ -285,7 +302,9 @@ class NsResolver:
         # The `len(self._types_stack) > 1` check above prevents this from being added twice:
         locals_list.append({typ.__name__: typ})
 
-        return NamespacesTuple(globalns, LazyLocalNamespace(*locals_list))
+        return NamespacesTuple(
+            globalns, LazyLocalNamespace(*locals_list, ns_resolver=self if self._parent_ns else None)
+        )
 
     @contextmanager
     def push(self, typ: type[Any] | TypeAliasType, /) -> Generator[None]:
