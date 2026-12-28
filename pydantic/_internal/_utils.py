@@ -16,8 +16,17 @@ from copy import deepcopy
 from functools import cached_property
 from inspect import Parameter
 from itertools import zip_longest
-from types import BuiltinFunctionType, CodeType, FunctionType, GeneratorType, LambdaType, ModuleType, NoneType
-from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeGuard, TypeVar, overload
+from types import (
+    BuiltinFunctionType,
+    CodeType,
+    FunctionType,
+    GeneratorType,
+    LambdaType,
+    MethodType,
+    ModuleType,
+    NoneType,
+)
+from typing import TYPE_CHECKING, Any, Generic, NamedTuple, TypeAlias, TypeGuard, TypeVar, overload
 
 from pydantic_core import MISSING, PydanticUndefined
 from typing_extensions import deprecated
@@ -86,6 +95,51 @@ def can_be_positional(param: Parameter) -> bool:
     ```
     """
     return param.kind in (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+
+
+class PositionalParameters(NamedTuple):
+    count: int
+    """The number of parameters accepting a positional argument."""
+    required: int
+    """The number of such parameters without a default value."""
+    has_others: bool
+    """Whether there are other parameters (keyword-only, or variadic)."""
+
+
+_CO_VARARGS_OR_VARKEYWORDS = 0x04 | 0x08
+
+
+def get_positional_parameters(f: Any) -> PositionalParameters | None:
+    """Get information on the parameters of a callable, without the cost of `inspect.signature()`.
+
+    Returns `None` if the callable isn't a simple function, or a method or object using one. In this case, the
+    signature has to be used.
+    """
+    is_bound = type(f) is not FunctionType
+    if is_bound:
+        if type(f) is MethodType:
+            f = f.__func__
+        elif isinstance(f, type) or hasattr(f, '__signature__') or hasattr(f, '__wrapped__'):
+            return None
+        else:
+            f = getattr(type(f), '__call__', None)  # noqa: B004
+        if type(f) is not FunctionType:
+            return None
+    # Attributes such as `__wrapped__` are used by `inspect.signature()`:
+    if f.__dict__:
+        return None
+
+    code = f.__code__
+    count = code.co_argcount
+    default_count = len(f.__defaults__ or ())
+    if is_bound:
+        if count == 0:
+            return None
+        count -= 1
+        default_count = min(default_count, count)
+    return PositionalParameters(
+        count, count - default_count, bool(code.co_kwonlyargcount or code.co_flags & _CO_VARARGS_OR_VARKEYWORDS)
+    )
 
 
 def sequence_like(v: Any) -> bool:

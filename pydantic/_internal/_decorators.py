@@ -19,7 +19,7 @@ from ..errors import PydanticUserError
 from . import _type_refs
 from ._namespace_utils import GlobalsNamespace, MappingNamespace
 from ._typing_extra import get_function_type_hints, signature_no_eval
-from ._utils import EMPTY_DICT, can_be_positional
+from ._utils import EMPTY_DICT, can_be_positional, get_positional_parameters
 
 if TYPE_CHECKING:
     from ..fields import ComputedFieldInfo
@@ -601,13 +601,18 @@ def inspect_validator(
     Returns:
         Whether the validator takes an info argument.
     """
-    try:
-        sig = signature_no_eval(validator)
-    except (ValueError, TypeError):
-        # `inspect.signature` might not be able to infer a signature, e.g. with C objects.
-        # In this case, we assume no info argument is present:
-        return False
-    n_positional = count_positional_required_params(sig)
+    parameters = get_positional_parameters(validator)
+    if parameters is not None:
+        # The first parameter is counted even if it has a default value, see `count_positional_required_params()`:
+        n_positional = parameters.required or min(parameters.count, 1)
+    else:
+        try:
+            sig = signature_no_eval(validator)
+        except (ValueError, TypeError):
+            # `inspect.signature` might not be able to infer a signature, e.g. with C objects.
+            # In this case, we assume no info argument is present:
+            return False
+        n_positional = count_positional_required_params(sig)
     if mode == 'wrap':
         if n_positional == 3:
             return True
@@ -621,7 +626,8 @@ def inspect_validator(
             return False
 
     raise PydanticUserError(
-        f'Unrecognized {type} validator function signature for {validator} with `mode={mode}`: {sig}',
+        f'Unrecognized {type} validator function signature for {validator} with `mode={mode}`: '
+        f'{signature_no_eval(validator)}',
         code='validator-signature',
     )
 

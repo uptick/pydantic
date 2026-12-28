@@ -5,7 +5,7 @@ from __future__ import annotations as _annotations
 import dataclasses
 import warnings
 from collections.abc import Callable, Mapping
-from functools import cache
+from functools import cache, lru_cache
 from inspect import Parameter, ismethoddescriptor
 from re import Pattern
 from typing import TYPE_CHECKING, Any, TypeVar, cast
@@ -25,7 +25,7 @@ from ._docs_extraction import extract_docstrings_from_cls
 from ._import_utils import import_cached_base_model, import_cached_field_info
 from ._namespace_utils import NsResolver
 from ._repr import Representation
-from ._utils import can_be_positional, get_first_not_none, smart_deepcopy
+from ._utils import can_be_positional, get_first_not_none, get_positional_parameters, smart_deepcopy
 
 if TYPE_CHECKING:
     from annotated_types import BaseMetadata
@@ -875,6 +875,30 @@ def takes_validated_data_argument(
     default_factory: Callable[[], Any] | Callable[[dict[str, Any]], Any],
 ) -> TypeIs[Callable[[dict[str, Any]], Any]]:
     """Whether the provided default factory callable has a validated data parameter."""
+    if isinstance(default_factory, type):
+        if default_factory.__flags__ & _IMMUTABLE_TYPE:
+            return _immutable_type_takes_argument(default_factory)
+        if (
+            getattr(default_factory, '__pydantic_custom_init__', None) is False
+            and not default_factory.__pydantic_root_model__  # pyright: ignore[reportAttributeAccessIssue]
+        ):
+            # Models only have keyword parameters:
+            return False
+    elif (parameters := get_positional_parameters(default_factory)) is not None:
+        return parameters.count == parameters.required == 1 and not parameters.has_others
+    return _signature_takes_argument(default_factory)
+
+
+_IMMUTABLE_TYPE = 1 << 8  # `Py_TPFLAGS_IMMUTABLETYPE`, set on the types defined in C
+
+
+@lru_cache(maxsize=128)
+def _immutable_type_takes_argument(tp: type[Any]) -> bool:
+    # `inspect.signature()` is slow for these types: it has to parse the signature and copies `sys.modules`.
+    return _signature_takes_argument(tp)
+
+
+def _signature_takes_argument(default_factory: Callable[..., Any]) -> bool:
     try:
         sig = _typing_extra.signature_no_eval(default_factory)
     except (ValueError, TypeError):
