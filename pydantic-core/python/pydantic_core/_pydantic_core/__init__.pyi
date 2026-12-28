@@ -76,7 +76,13 @@ class SchemaValidator:
     # note: pyo3 currently supports __new__, but not __init__, though we include __init__ stubs
     # and docstrings here (and in the following classes) for documentation purposes
 
-    def __init__(self, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None) -> None:
+    def __init__(
+        self,
+        schema: CoreSchema,
+        config: CoreConfig | None = None,
+        _use_prebuilt: bool = True,
+        _schema_owner: Any = None,
+    ) -> None:
         """Initializes the `SchemaValidator`.
 
         Arguments:
@@ -87,7 +93,9 @@ class SchemaValidator:
                 case, the schema isn't kept alive.
         """
 
-    def __new__(cls, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None) -> Self: ...
+    def __new__(
+        cls, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None
+    ) -> Self: ...
     @property
     def title(self) -> str:
         """
@@ -303,7 +311,13 @@ class SchemaSerializer:
     `CombinedSerializer` which may in turn own more `CombinedSerializer`s which make up the full schema serializer.
     """
 
-    def __init__(self, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None) -> None:
+    def __init__(
+        self,
+        schema: CoreSchema,
+        config: CoreConfig | None = None,
+        _use_prebuilt: bool = True,
+        _schema_owner: Any = None,
+    ) -> None:
         """Initializes the `SchemaSerializer`.
 
         Arguments:
@@ -314,7 +328,9 @@ class SchemaSerializer:
                 case, the schema isn't kept alive.
         """
 
-    def __new__(cls, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None) -> Self: ...
+    def __new__(
+        cls, schema: CoreSchema, config: CoreConfig | None = None, _use_prebuilt: bool = True, _schema_owner: Any = None
+    ) -> Self: ...
     def to_python(
         self,
         value: Any,
@@ -1116,3 +1132,8 @@ class TzInfo(datetime.tzinfo):
         More info can be found at [`tzinfo.fromutc`][datetime.tzinfo.fromutc]."""
 
     def __deepcopy__(self, _memo: dict[Any, Any]) -> TzInfo: ...
+
+def _fields_set_descriptor(base_model: type[Any]) -> Any | None:
+    """Create the `__pydantic_fields_set__` descriptor of `BaseModel`, which avoids storing a set on every instance.
+
+    Returns `None` if this isn't supported by the Python implementation."""

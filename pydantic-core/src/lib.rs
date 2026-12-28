@@ -122,6 +122,9 @@ pub mod _pydantic_core {
         to_jsonable_python,
     };
 
+    #[pymodule_export]
+    use crate::common::model_state::_fields_set_descriptor;
+
     #[pymodule]
     mod _schema_gather {
         #[pymodule_export]

@@ -3,6 +3,7 @@ pub(crate) mod deque;
 pub(crate) mod frozendict;
 pub(crate) mod interner;
 pub(crate) mod missing_sentinel;
+pub(crate) mod model_state;
 pub(crate) mod name;
 pub(crate) mod name_index;
 pub(crate) mod ordered_dict;

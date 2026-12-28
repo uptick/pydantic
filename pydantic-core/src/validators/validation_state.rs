@@ -1,4 +1,5 @@
 use std::ops::{Deref, DerefMut};
+use std::ptr::NonNull;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
@@ -10,6 +11,7 @@ use crate::recursion_guard::{ContainsRecursionState, RecursionState};
 use crate::tools::new_py_string;
 
 use super::Extra;
+use super::shared::model_values::{ModelValues, ValidatedData};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub enum Exactness {
@@ -38,7 +40,7 @@ pub struct ValidationState<'a, 'py> {
     /// The name of the field being validated, if applicable
     field_name: Option<Bound<'py, PyString>>,
     /// This is used as the `data` kwargs to validator functions and default factories (if they accept the argument)
-    pub data: Option<Bound<'py, PyDict>>,
+    data: Option<ValidatedData<'py>>,
     /// This is an instance of the model or dataclass being validated, when validation is performed from `__init__`
     pub self_instance: Option<&'a Bound<'py, PyAny>>,
     // deliberately make Extra readonly
@@ -104,7 +106,25 @@ impl<'a, 'py> ValidationState<'a, 'py> {
 
     /// Set the data within state for the given scope.
     pub fn scoped_set_data(&mut self, new_value: Option<Bound<'py, PyDict>>) -> ScopedDataState<'_, 'a, 'py> {
-        self.scoped_set(Self::data_mut, new_value)
+        self.scoped_set(Self::data_mut, new_value.map(ValidatedData::Dict))
+    }
+
+    /// Set the data within state for the given scope, using the values of the model being validated.
+    ///
+    /// # Safety
+    ///
+    /// The values must live longer than the returned scope, without being moved.
+    pub unsafe fn scoped_set_model_values(&mut self, values: &ModelValues<'py>) -> ScopedDataState<'_, 'a, 'py> {
+        self.scoped_set(Self::data_mut, Some(ValidatedData::ModelValues(NonNull::from(values))))
+    }
+
+    /// Get the data to provide to a validator function or default factory.
+    pub fn data(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.data.as_ref().map(|data| data.to_dict(py)).transpose()
+    }
+
+    pub fn set_data(&mut self, data: Option<Bound<'py, PyDict>>) {
+        self.data = data.map(ValidatedData::Dict);
     }
 
     /// Set has_field_error to `false`, reset on exit of the scope.
@@ -178,7 +198,7 @@ impl<'a, 'py> ValidationState<'a, 'py> {
         &mut self.field_name
     }
 
-    fn data_mut(&mut self) -> &mut Option<Bound<'py, PyDict>> {
+    fn data_mut(&mut self) -> &mut Option<ValidatedData<'py>> {
         &mut self.data
     }
 
@@ -301,6 +321,6 @@ type ScopedSetStateT<'scope, 'a, 'py, T> =
     ScopedSetState<'scope, 'a, 'py, for<'s> fn(&'s mut ValidationState<'a, 'py>) -> &'s mut T, T>;
 
 type ScopedFieldNameState<'scope, 'a, 'py> = ScopedSetStateT<'scope, 'a, 'py, Option<Bound<'py, PyString>>>;
-type ScopedDataState<'scope, 'a, 'py> = ScopedSetStateT<'scope, 'a, 'py, Option<Bound<'py, PyDict>>>;
+type ScopedDataState<'scope, 'a, 'py> = ScopedSetStateT<'scope, 'a, 'py, Option<ValidatedData<'py>>>;
 type ScopedHasFieldErrorState<'scope, 'a, 'py> = ScopedSetStateT<'scope, 'a, 'py, bool>;
 type ScopedSelfInstanceState<'scope, 'a, 'py> = ScopedSetStateT<'scope, 'a, 'py, Option<&'a Bound<'py, PyAny>>>;

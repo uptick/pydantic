@@ -8,6 +8,8 @@ use pyo3::{BoundObject, IntoPyObjectExt, ffi};
 use pyo3::{intern, prelude::*};
 
 use super::function::convert_err;
+use super::model_fields::ValidatedModelFields;
+use super::shared::model_values::FinalModelValues;
 use super::validation_state::Exactness;
 use super::{
     BuildValidator, CombinedValidator, DefinitionsBuilder, Extra, ValidationState, Validator, build_validator,
@@ -15,6 +17,7 @@ use super::{
 use crate::PydanticUndefinedType;
 use crate::build_tools::py_schema_err;
 use crate::build_tools::schema_or_config_same;
+use crate::common::model_state::{AttributesAllowed, CompactFieldsSet, ModelSlots};
 use crate::common::name::Name;
 use crate::errors::{ErrorType, ErrorTypeDefaults, ValError, ValResult};
 use crate::input::{Input, input_as_python_instance, py_error_on_minusone};
@@ -62,6 +65,7 @@ pub struct ModelValidator {
     custom_init: bool,
     root_model: bool,
     name: Name,
+    attributes_allowed: AttributesAllowed,
 }
 
 #[derive(Debug)]
@@ -115,6 +119,7 @@ impl BuildValidator for ModelValidator {
             root_model: schema.get_as(intern!(py, "root_model"))?.unwrap_or(false),
             // Get the class's `__name__`, not using `class.qualname()`
             name,
+            attributes_allowed: AttributesAllowed::default(),
         })
         .into())
     }
@@ -261,27 +266,101 @@ impl Validator for ModelValidator {
 }
 
 impl ModelValidator {
-    /// Validates against the inner validator, returning the `(dict, extra, fields_set)` components.
-    ///
-    /// Calls `validate_fields()` directly for a bare `ModelFields` validator to avoid a Python tuple
-    /// round trip; other (e.g. wrapped) validators go through `Validator::validate()`.
-    fn validate_inner_fields<'py>(
+    /// Validates against the inner validator, and sets the state of the instance returned by `get_instance`.
+    fn validate_and_set_state<'py>(
+        &self,
+        py: Python<'py>,
+        input: &(impl Input<'py> + ?Sized),
+        existing_fields_set: Option<&Bound<'py, PyAny>>,
+        state: &mut ValidationState<'_, 'py>,
+        get_instance: impl FnOnce() -> PyResult<Bound<'py, PyAny>>,
+    ) -> ValResult<Bound<'py, PyAny>> {
+        let CombinedValidator::ModelFields(inner) = self.validator.as_ref() else {
+            let output = self.validator.validate(py, input, state)?;
+            let (model_dict, model_extra, fields_set): (Bound<'_, PyAny>, Bound<'_, PyAny>, Bound<'_, PyAny>) =
+                output.extract(py)?;
+            let instance = get_instance()?;
+            set_model_attrs(
+                &instance,
+                &model_dict,
+                &model_extra,
+                existing_fields_set.unwrap_or(&fields_set),
+            )?;
+            return Ok(instance);
+        };
+
+        let ValidatedModelFields {
+            values,
+            extra,
+            fields_set,
+        } = inner.validate_fields(py, input, state)?;
+        let instance = get_instance()?;
+
+        let cls = instance.get_type_ptr();
+        let Some(slots) = ModelSlots::of_type(py, cls) else {
+            let model_extra = extra.map_or_else(|| py.None().into_bound(py), Bound::into_any);
+            let fields_set = match existing_fields_set {
+                Some(fields_set) => fields_set.clone(),
+                None => inner.fields_set(py, fields_set)?.into_any(),
+            };
+            set_model_attrs(&instance, values.into_dict(py)?.as_any(), &model_extra, &fields_set)?;
+            return Ok(instance);
+        };
+
+        match values {
+            // Attributes can only be set one by one if the instance has none:
+            FinalModelValues::Values(values)
+                if cls == self.class.as_ptr().cast()
+                    && !self.custom_init
+                    && has_default_new(cls)
+                    // Safety: the slots are the ones of the type of the instance
+                    && unsafe { slots.is_unset(&instance) }
+                    && self.attributes_allowed.get(py, cls, inner.field_names()) =>
+            {
+                for (name, value) in values {
+                    force_setattr(py, &instance, name, value)?;
+                }
+            }
+            values => force_setattr(py, &instance, intern!(py, DUNDER_DICT), values.into_dict(py)?)?,
+        }
+        let fields_set = match existing_fields_set {
+            Some(fields_set) => fields_set.clone().unbind(),
+            None => inner.compact_fields_set(py, fields_set)?,
+        };
+        // Safety: the slots are the ones of the type of the instance
+        unsafe { slots.set(&instance, fields_set, extra.map(|extra| extra.into_any().unbind())) };
+        Ok(instance)
+    }
+
+    /// Validates against the inner validator of a root model, and sets the state of the instance returned by
+    /// `get_instance`.
+    fn validate_and_set_root<'py>(
         &self,
         py: Python<'py>,
         input: &(impl Input<'py> + ?Sized),
         state: &mut ValidationState<'_, 'py>,
-    ) -> ValResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-        if let CombinedValidator::ModelFields(inner) = self.validator.as_ref() {
-            let (model_dict, model_extra, fields_set) = inner.validate_fields(py, input, state)?;
-            Ok((
-                model_dict.into_any(),
-                model_extra.map_or_else(|| py.None().into_bound(py).into_any(), Bound::into_any),
-                fields_set.into_any(),
-            ))
+        get_instance: impl FnOnce() -> PyResult<Bound<'py, PyAny>>,
+    ) -> ValResult<Bound<'py, PyAny>> {
+        let root_field = root_field_py_str(py);
+        let output = {
+            let state = &mut state.scoped_set_field_name(Some(root_field.clone()));
+            self.validator.validate(py, input, state)?
+        };
+        let instance = get_instance()?;
+
+        let is_set = !input
+            .as_python()
+            .is_some_and(|py_input| py_input.is(PydanticUndefinedType::get(py)));
+        let fields_set = if ModelSlots::of_type(py, instance.get_type_ptr()).is_some() {
+            CompactFieldsSet::root(py, is_set)?.into_any()
+        } else if is_set {
+            PySet::new(py, [root_field])?.into_any().unbind()
         } else {
-            let output = self.validator.validate(py, input, state)?;
-            Ok(output.extract(py)?)
-        }
+            PySet::empty(py)?.into_any().unbind()
+        };
+        force_setattr(py, &instance, intern!(py, DUNDER_FIELDS_SET_KEY), fields_set)?;
+        force_setattr(py, &instance, root_field, output)?;
+        Ok(instance)
     }
 
     /// here we just call the inner validator, then set attributes on `self_instance`
@@ -296,33 +375,20 @@ impl ModelValidator {
         // anymore
         let state = &mut state.scoped_clear_self_instance();
 
-        if self.root_model {
-            let root_field = root_field_py_str(py);
-            let state = &mut state.scoped_set_field_name(Some(root_field.clone()));
-            let output = self.validator.validate(py, input, state)?;
-
-            let fields_set = if input
-                .as_python()
-                .is_some_and(|py_input| py_input.is(PydanticUndefinedType::get(py)))
-            {
-                PySet::empty(py)?
-            } else {
-                PySet::new(py, [root_field])?
-            };
-            force_setattr(py, self_instance, intern!(py, DUNDER_FIELDS_SET_KEY), &fields_set)?;
-            force_setattr(py, self_instance, root_field, &output)?;
+        let get_instance = || Ok(self_instance.clone());
+        let instance = if self.root_model {
+            self.validate_and_set_root(py, input, state, get_instance)?
         } else {
-            let (model_dict, model_extra, fields_set) = self.validate_inner_fields(py, input, state)?;
-            set_model_attrs(self_instance, &model_dict, &model_extra, &fields_set)?;
-        }
-        self.call_post_init(py, self_instance.clone(), input, state.extra())
+            self.validate_and_set_state(py, input, None, state, get_instance)?
+        };
+        self.call_post_init(py, instance, input, state.extra())
     }
 
     fn validate_construct<'py>(
         &self,
         py: Python<'py>,
         input: &(impl Input<'py> + ?Sized),
-        existing_fields_set: Option<&Bound<'_, PyAny>>,
+        existing_fields_set: Option<&Bound<'py, PyAny>>,
         state: &mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
         if self.custom_init {
@@ -339,31 +405,12 @@ impl ModelValidator {
             }
         }
 
-        let instance;
-
-        if self.root_model {
-            let root_field = root_field_py_str(py);
-            let state = &mut state.scoped_set_field_name(Some(root_field.clone()));
-            let output = self.validator.validate(py, input, state)?;
-            instance = create_class(self.class.bind(py))?;
-
-            let fields_set = if input
-                .as_python()
-                .is_some_and(|py_input| py_input.is(PydanticUndefinedType::get(py)))
-            {
-                PySet::empty(py)?
-            } else {
-                PySet::new(py, [root_field])?
-            };
-            force_setattr(py, &instance, intern!(py, DUNDER_FIELDS_SET_KEY), &fields_set)?;
-            force_setattr(py, &instance, root_field, output)?;
+        let get_instance = || create_class(self.class.bind(py));
+        let instance = if self.root_model {
+            self.validate_and_set_root(py, input, state, get_instance)?
         } else {
-            let (model_dict, model_extra, val_fields_set) = self.validate_inner_fields(py, input, state)?;
-            instance = create_class(self.class.bind(py))?;
-
-            let fields_set = existing_fields_set.unwrap_or(&val_fields_set);
-            set_model_attrs(&instance, &model_dict, &model_extra, fields_set)?;
-        }
+            self.validate_and_set_state(py, input, existing_fields_set, state, get_instance)?
+        };
         self.call_post_init(py, instance, input, state.extra())
     }
 
@@ -402,6 +449,12 @@ pub(super) fn create_class<'py>(class: &Bound<'py, PyType>) -> PyResult<Bound<'p
             None => py_err!(PyTypeError; "base type without tp_new"),
         }
     }
+}
+
+/// Whether the class doesn't have a custom `__new__()` method, which could return an existing instance.
+fn has_default_new(cls: *mut ffi::PyTypeObject) -> bool {
+    // Safety: `cls` is a valid type
+    unsafe { (*cls).tp_new.map(|new| new as usize) == ffi::PyBaseObject_Type.tp_new.map(|new| new as usize) }
 }
 
 fn set_model_attrs(

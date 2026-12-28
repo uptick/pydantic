@@ -5,7 +5,7 @@ use pyo3::exceptions::PyAttributeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
-use pyo3::types::{PyDict, PySet, PyType};
+use pyo3::types::{PyDict, PyType};
 
 use pyo3::IntoPyObjectExt;
 
@@ -16,6 +16,7 @@ use super::{
 use crate::build_tools::py_schema_err;
 use crate::build_tools::{ExtraBehavior, py_schema_error_type};
 use crate::common::missing_sentinel::get_missing_sentinel_object;
+use crate::common::model_state::FieldsSet;
 use crate::common::name::Name;
 use crate::definitions::DefinitionsBuilder;
 use crate::serializers::SerializationState;
@@ -233,16 +234,15 @@ impl ModelSerializer {
         // The `GeneralFieldsSerializer` makes sure to exclude the value, so any user-defined
         // serializer won't be called.
         if extra.exclude_unset {
-            let fields_set = model
-                .getattr(intern!(py, "__pydantic_fields_set__"))?
-                .cast_into::<PySet>()?;
+            let fields_set = FieldsSet::of_model(model)?;
+            let mut position = 0;
 
             // if nothing actually unset, avoid copying the dict
             let mut new_attrs = None;
             let mut missing_sentinel = None;
 
             for key in attrs.keys() {
-                if !fields_set.contains(&key)? {
+                if !fields_set.contains(&key, &mut position)? {
                     let missing_sentinel = match &missing_sentinel {
                         Some(missing_sentinel) => missing_sentinel,
                         None => missing_sentinel.insert(get_missing_sentinel_object(py)?),

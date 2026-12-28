@@ -30,7 +30,7 @@ from typing import (
 
 import pydantic_core
 import typing_extensions
-from pydantic_core import PydanticUndefined, ValidationError
+from pydantic_core import PydanticUndefined, ValidationError, _pydantic_core
 from typing_extensions import Self, Sentinel, TypeAlias, TypeForm, Unpack
 
 from . import PydanticDeprecatedSince20, PydanticDeprecatedSince211
@@ -1768,6 +1768,10 @@ class BaseModel(metaclass=_model_construction.ModelMetaclass):
 
         return copy_internals._calculate_keys(self, *args, **kwargs)
 
+
+if (_fields_set_descriptor := _pydantic_core._fields_set_descriptor(BaseModel)) is not None:
+    # Avoids creating a set for every instance:
+    BaseModel.__pydantic_fields_set__ = _fields_set_descriptor
 
 ModelT = TypeVar('ModelT', bound=BaseModel)
 

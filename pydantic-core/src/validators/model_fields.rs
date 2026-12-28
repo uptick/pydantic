@@ -15,6 +15,7 @@ use smallvec::SmallVec;
 
 use crate::build_tools::py_schema_err;
 use crate::build_tools::{ExtraBehavior, is_strict, schema_or_config_same};
+use crate::common::model_state::{CompactFieldsSets, MAX_COMPACT_FIELDS};
 use crate::common::name::Name;
 use crate::errors::LocItem;
 use crate::errors::{ErrorType, ErrorTypeDefaults, ValError, ValLineError, ValResult};
@@ -27,6 +28,7 @@ use crate::tools::SchemaDict;
 use crate::validators::shared::lookup_tree::LookupFieldInfo;
 use crate::validators::shared::lookup_tree::LookupTree;
 use crate::validators::shared::lookup_tree::offer_field_input;
+use crate::validators::shared::model_values::{FinalModelValues, ModelValues};
 
 use super::{BuildValidator, CombinedValidator, DefinitionsBuilder, ValidationState, Validator, build_validator};
 
@@ -59,6 +61,7 @@ pub struct ModelFieldsValidator {
     lookup: LookupTree,
     validate_by_alias: Option<bool>,
     validate_by_name: Option<bool>,
+    compact_fields_sets: CompactFieldsSets,
 }
 
 impl BuildValidator for ModelFieldsValidator {
@@ -129,6 +132,7 @@ impl BuildValidator for ModelFieldsValidator {
             lookup,
             validate_by_alias: config.get_as(intern!(py, "validate_by_alias"))?,
             validate_by_name: config.get_as(intern!(py, "validate_by_name"))?,
+            compact_fields_sets: CompactFieldsSets::default(),
         }))
         .into())
     }
@@ -146,8 +150,12 @@ impl Validator for ModelFieldsValidator {
         input: &(impl Input<'py> + ?Sized),
         state: &mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
-        let (model_dict, model_extra, fields_set) = self.validate_fields(py, input, state)?;
-        Ok((model_dict, model_extra, fields_set).into_py_any(py)?)
+        let ValidatedModelFields {
+            values,
+            extra,
+            fields_set,
+        } = self.validate_fields(py, input, state)?;
+        Ok((values.into_dict(py)?, extra, self.fields_set(py, fields_set)?).into_py_any(py)?)
     }
 
     fn validate_assignment<'py>(
@@ -257,11 +265,50 @@ impl Validator for ModelFieldsValidator {
     }
 }
 
-pub(crate) type ValidatedModelFields<'py> = (Bound<'py, PyDict>, Option<Bound<'py, PyDict>>, Bound<'py, PySet>);
+pub(super) struct ValidatedModelFields<'py> {
+    pub values: FinalModelValues<'py>,
+    pub extra: Option<Bound<'py, PyDict>>,
+    pub fields_set: ValidatedFieldsSet<'py>,
+}
+
+pub(super) enum ValidatedFieldsSet<'py> {
+    /// The nth bit is set if the nth field is set.
+    Mask(u64),
+    /// Used if there are too many fields, or extra keys.
+    Set(Bound<'py, PySet>),
+}
 
 impl ModelFieldsValidator {
+    pub(super) fn field_names(&self) -> impl ExactSizeIterator<Item = &Py<PyString>> {
+        self.fields.iter().map(|field| field.name().as_py_str())
+    }
+
+    pub(super) fn fields_set<'py>(
+        &self,
+        py: Python<'py>,
+        fields_set: ValidatedFieldsSet<'py>,
+    ) -> PyResult<Bound<'py, PySet>> {
+        match fields_set {
+            ValidatedFieldsSet::Mask(mask) => mask_to_set(py, mask, &self.fields),
+            ValidatedFieldsSet::Set(set) => Ok(set),
+        }
+    }
+
+    pub(super) fn compact_fields_set<'py>(
+        &self,
+        py: Python<'py>,
+        fields_set: ValidatedFieldsSet<'py>,
+    ) -> PyResult<Py<PyAny>> {
+        match fields_set {
+            ValidatedFieldsSet::Mask(mask) => {
+                Ok(self.compact_fields_sets.get(py, mask, self.field_names())?.into_any())
+            }
+            ValidatedFieldsSet::Set(set) => Ok(set.into_any().unbind()),
+        }
+    }
+
     /// Like `Validator::validate()`, but returns the components without packing them into a Python tuple.
-    pub fn validate_fields<'py>(
+    pub(super) fn validate_fields<'py>(
         &self,
         py: Python<'py>,
         input: &(impl Input<'py> + ?Sized),
@@ -278,7 +325,7 @@ impl ModelFieldsValidator {
         let validate_by_name = state.validate_by_name_or(self.validate_by_name);
         let lookup_type = LookupType::from_bools(validate_by_alias, validate_by_name)?;
 
-        let model_dict = PyDict::new(py);
+        let values = ModelValues::with_capacity(self.fields.len());
         let extra_validator = match extra_behavior {
             ExtraBehavior::Forbid => ModelExtraValidator::Forbid,
             ExtraBehavior::Ignore => ModelExtraValidator::Ignore,
@@ -289,16 +336,22 @@ impl ModelFieldsValidator {
             },
         };
 
-        let state = &mut state.scoped_set_data(Some(model_dict.clone()));
-        let state = &mut state.scoped_clear_field_error();
+        // Safety: the values are only moved once the scope ended
+        let mut state = unsafe { state.scoped_set_model_values(&values) };
+        let mut state = state.scoped_clear_field_error();
 
         let mut state = ModelFieldsValidationState {
             lookup_type,
-            model_dict,
+            values: &values,
+            fields: &self.fields,
             extra_validator,
-            fields_set: PySet::empty(py)?,
+            fields_set: if self.fields.len() > MAX_COMPACT_FIELDS {
+                ValidatedFieldsSet::Set(PySet::empty(py)?)
+            } else {
+                ValidatedFieldsSet::Mask(0)
+            },
             fields_set_count: 0,
-            state,
+            state: &mut state,
             errors: Vec::new(),
             loc_by_alias: self.loc_by_alias,
         };
@@ -345,12 +398,21 @@ impl ModelFieldsValidator {
         }
 
         state.state.add_fields_set(state.fields_set_count);
-        let extra_dict = match state.extra_validator {
+        let ModelFieldsValidationState {
+            extra_validator,
+            fields_set,
+            ..
+        } = state;
+        let extra = match extra_validator {
             ModelExtraValidator::Allow { extra_dict, .. } => Some(extra_dict),
             _ => None,
         };
 
-        Ok((state.model_dict, extra_dict, state.fields_set))
+        Ok(ValidatedModelFields {
+            values: values.into_final(),
+            extra,
+            fields_set,
+        })
     }
 
     /// Validate a Python input field by field, looking up each field's paths in the input.
@@ -383,7 +445,7 @@ impl ModelFieldsValidator {
                 Some(AHashSet::with_capacity(self.fields.len()))
             };
 
-        for field in &self.fields {
+        for (index, field) in self.fields.iter().enumerate() {
             let field_input = match field
                 .lookup_path_collection
                 .lookup_paths(state.lookup_type)
@@ -408,7 +470,7 @@ impl ModelFieldsValidator {
                 Err(e) => return Err(e),
             };
 
-            state.validate_field(py, input, field, field_input)?;
+            state.validate_field(py, input, index, field, field_input)?;
         }
 
         if let Some(used_keys) = used_keys {
@@ -561,7 +623,7 @@ impl ModelFieldsValidator {
         }
 
         // Iterate in place to avoid moving the inline buffer into an owning iterator.
-        for (field, field_input) in std::iter::zip(&self.fields, field_inputs.iter().copied()) {
+        for (index, (field, field_input)) in std::iter::zip(&self.fields, field_inputs.iter().copied()).enumerate() {
             let field_input_with_lookup_path = field_input.map(|(field_info, value)| {
                 let lookup_path = if let Some(alias_index) = field_info.alias_index() {
                     &field.lookup_path_collection.by_alias[alias_index]
@@ -580,7 +642,7 @@ impl ModelFieldsValidator {
                 (lookup_path, value)
             });
 
-            state.validate_field(py, json_input, field, field_input_with_lookup_path)?;
+            state.validate_field(py, json_input, index, field, field_input_with_lookup_path)?;
         }
 
         // handle extra fields if necessary
@@ -596,12 +658,23 @@ impl ModelFieldsValidator {
     }
 }
 
+fn mask_to_set<'py>(py: Python<'py>, mask: u64, fields: &[Field]) -> PyResult<Bound<'py, PySet>> {
+    let set = PySet::empty(py)?;
+    for (index, field) in fields.iter().enumerate() {
+        if mask & (1 << index) != 0 {
+            set.add(field.name())?;
+        }
+    }
+    Ok(set)
+}
+
 /// Collection of all state needed during validation of model fields
 struct ModelFieldsValidationState<'a, 's, 'py> {
     lookup_type: LookupType,
-    model_dict: Bound<'py, PyDict>,
+    values: &'a ModelValues<'py>,
+    fields: &'a [Field],
     extra_validator: ModelExtraValidator<'a, 'py>,
-    fields_set: Bound<'py, PySet>,
+    fields_set: ValidatedFieldsSet<'py>,
     fields_set_count: usize,
     state: &'a mut ValidationState<'s, 'py>,
     errors: Vec<ValLineError>,
@@ -627,6 +700,7 @@ impl<'py> ModelFieldsValidationState<'_, '_, 'py> {
         &mut self,
         py: Python<'py>,
         full_input: &(impl Input<'py> + ?Sized),
+        index: usize,
         field: &Field,
         field_input: Option<(&LookupPath, impl BorrowInput<'py>)>,
     ) -> ValResult<()> {
@@ -637,8 +711,12 @@ impl<'py> ModelFieldsValidationState<'_, '_, 'py> {
         if let Some((lookup_path, value)) = field_input {
             match field.validator.validate(py, value.borrow_input(), state) {
                 Ok(value) => {
-                    self.model_dict.set_item(field.name(), value)?;
-                    self.fields_set.add(field.name())?;
+                    self.values
+                        .push(field.name().as_py_str().bind(py).clone(), value.into_bound(py))?;
+                    match &mut self.fields_set {
+                        ValidatedFieldsSet::Mask(mask) => *mask |= 1 << index,
+                        ValidatedFieldsSet::Set(set) => set.add(field.name())?,
+                    }
                     self.fields_set_count += 1;
                     return Ok(());
                 }
@@ -664,7 +742,8 @@ impl<'py> ModelFieldsValidationState<'_, '_, 'py> {
         match field.validator.default_value(py, Some(field.name().as_str()), state) {
             Ok(Some(value)) => {
                 // Default value exists, and passed validation if required
-                self.model_dict.set_item(field.name(), value)?;
+                self.values
+                    .push(field.name().as_py_str().bind(py).clone(), value.into_bound(py))?;
                 Ok(())
             }
             Ok(None) => {
@@ -717,6 +796,7 @@ impl<'py> ModelFieldsValidationState<'_, '_, 'py> {
             extra_validator,
             state,
             errors,
+            fields,
             fields_set,
             ..
         } = self;
@@ -776,7 +856,12 @@ impl<'py> ModelFieldsValidationState<'_, '_, 'py> {
                 };
                 if let Some(validated_key) = validated_key {
                     extra_dict.set_item(&validated_key, validated_value)?;
-                    fields_set.add(validated_key)?;
+                    if let ValidatedFieldsSet::Mask(mask) = fields_set {
+                        *fields_set = ValidatedFieldsSet::Set(mask_to_set(py, *mask, fields)?);
+                    }
+                    if let ValidatedFieldsSet::Set(set) = fields_set {
+                        set.add(validated_key)?;
+                    }
                 }
                 Ok(())
             }

@@ -65,7 +65,7 @@ impl InfoArg {
         }
     }
 
-    fn validation_info<'py>(&self, py: Python<'py>, state: &ValidationState<'_, 'py>) -> ValidationInfo {
+    fn validation_info<'py>(&self, py: Python<'py>, state: &ValidationState<'_, 'py>) -> PyResult<ValidationInfo> {
         let field_name = state
             .field_name()
             .cloned()
@@ -128,7 +128,7 @@ impl FunctionBeforeValidator {
         state: &'s mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
         let r = if let Some(info_arg) = &self.info {
-            let info = info_arg.validation_info(py, state);
+            let info = info_arg.validation_info(py, state)?;
             self.func.call1(py, (input.to_object(py)?, info))
         } else {
             self.func.call1(py, (input.to_object(py)?,))
@@ -191,7 +191,7 @@ impl FunctionAfterValidator {
     ) -> ValResult<Py<PyAny>> {
         let v = call(input, state)?;
         let r = if let Some(info_arg) = &self.info {
-            let info = info_arg.validation_info(py, state);
+            let info = info_arg.validation_info(py, state)?;
             self.func.call1(py, (v, info))
         } else {
             self.func.call1(py, (v,))
@@ -271,7 +271,7 @@ impl Validator for FunctionPlainValidator {
         state: &mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
         let r = if let Some(info_arg) = &self.info {
-            let info = info_arg.validation_info(py, state);
+            let info = info_arg.validation_info(py, state)?;
             self.func.call1(py, (input.to_object(py)?, info))
         } else {
             self.func.call1(py, (input.to_object(py)?,))
@@ -330,7 +330,7 @@ impl FunctionWrapValidator {
         state: &mut ValidationState<'_, 'py>,
     ) -> ValResult<Py<PyAny>> {
         let r = if let Some(info_arg) = &self.info {
-            let info = info_arg.validation_info(py, state);
+            let info = info_arg.validation_info(py, state)?;
             self.func.call1(py, (input.to_object(py)?, handler, info))
         } else {
             self.func.call1(py, (input.to_object(py)?, handler))
@@ -350,12 +350,13 @@ impl Validator for FunctionWrapValidator {
     ) -> ValResult<Py<PyAny>> {
         let handler = ValidatorCallable {
             validator: InternalValidator::new(
+                py,
                 "ValidatorCallable",
                 self.validator.clone(),
                 state,
                 self.hide_input_in_errors,
                 self.validation_error_cause,
-            ),
+            )?,
         };
         let handler = Bound::new(py, handler)?;
         #[allow(clippy::used_underscore_items)]
@@ -376,12 +377,13 @@ impl Validator for FunctionWrapValidator {
     ) -> ValResult<Py<PyAny>> {
         let handler = AssignmentValidatorCallable {
             validator: InternalValidator::new(
+                py,
                 "AssignmentValidatorCallable",
                 self.validator.clone(),
                 state,
                 self.hide_input_in_errors,
                 self.validation_error_cause,
-            ),
+            )?,
             updated_field_name: field_name.clone(),
             updated_field_value: field_value.clone().into(),
         };
@@ -522,15 +524,20 @@ impl_py_gc_traverse!(ValidationInfo {
 });
 
 impl ValidationInfo {
-    fn new(py: Python, state: &ValidationState<'_, '_>, config: &Py<PyAny>, field_name: Option<Py<PyString>>) -> Self {
+    fn new<'py>(
+        py: Python<'py>,
+        state: &ValidationState<'_, 'py>,
+        config: &Py<PyAny>,
+        field_name: Option<Py<PyString>>,
+    ) -> PyResult<Self> {
         let extra = state.extra();
-        Self {
+        Ok(Self {
             config: config.clone_ref(py),
             context: extra.context.map(|ctx| ctx.clone().into()),
             field_name,
-            data: state.data.as_ref().map(|data| data.clone().into()),
+            data: state.data(py)?.map(Bound::unbind),
             mode: extra.input_type,
-        }
+        })
     }
 }
 

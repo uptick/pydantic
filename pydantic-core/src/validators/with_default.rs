@@ -46,12 +46,17 @@ impl DefaultType {
         }
     }
 
-    pub fn default_value(&self, py: Python, validated_data: Option<&Bound<PyDict>>) -> PyResult<Option<Py<PyAny>>> {
+    /// Get the default value. `validated_data` is only called if a default factory makes use of it.
+    pub fn default_value<'py>(
+        &self,
+        py: Python<'py>,
+        validated_data: impl FnOnce() -> PyResult<Option<Bound<'py, PyDict>>>,
+    ) -> PyResult<Option<Py<PyAny>>> {
         match self {
             Self::Default(default) => Ok(Some(default.clone_ref(py))),
             Self::DefaultFactory(default_factory, takes_data) => {
                 let result = if *takes_data {
-                    if let Some(data) = validated_data {
+                    if let Some(data) = validated_data()? {
                         default_factory.call1(py, (data,))
                     } else {
                         default_factory.call1(py, ({},))
@@ -191,7 +196,7 @@ impl Validator for WithDefaultValidator {
             }
             return Err(err);
         }
-        match self.default.default_value(py, state.data.as_ref())? {
+        match self.default.default_value(py, || state.data(py))? {
             Some(stored_dft) => {
                 let dft: Py<PyAny> = if self.copy_default {
                     let deepcopy_func = COPY_DEEPCOPY.import(py, "copy", "deepcopy")?;

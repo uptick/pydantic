@@ -73,15 +73,20 @@ impl Validator for GeneratorValidator {
         state.allow_partial = false.into();
 
         let iterator = input.validate_iter()?.into_static();
-        let validator = self.item_validator.as_ref().map(|v| {
-            InternalValidator::new(
-                "ValidatorIterator",
-                v.clone(),
-                state,
-                self.hide_input_in_errors,
-                self.validation_error_cause,
-            )
-        });
+        let validator = self
+            .item_validator
+            .as_ref()
+            .map(|v| {
+                InternalValidator::new(
+                    py,
+                    "ValidatorIterator",
+                    v.clone(),
+                    state,
+                    self.hide_input_in_errors,
+                    self.validation_error_cause,
+                )
+            })
+            .transpose()?;
 
         let v_iterator = ValidatorIterator {
             iterator,
@@ -246,18 +251,19 @@ impl fmt::Debug for InternalValidator {
 }
 
 impl InternalValidator {
-    pub fn new(
+    pub fn new<'py>(
+        py: Python<'py>,
         name: &str,
         validator: Arc<CombinedValidator>,
-        state: &ValidationState,
+        state: &ValidationState<'_, 'py>,
         hide_input_in_errors: bool,
         validation_error_cause: bool,
-    ) -> Self {
+    ) -> PyResult<Self> {
         let extra = state.extra();
-        Self {
+        Ok(Self {
             name: name.to_string().into(),
             validator,
-            data: state.data.as_ref().map(|d| d.clone().into()),
+            data: state.data(py)?.map(Bound::unbind),
             strict: extra.strict,
             extra_behavior: extra.extra_behavior,
             from_attributes: extra.from_attributes,
@@ -273,7 +279,7 @@ impl InternalValidator {
             hide_input_in_errors,
             validation_error_cause,
             cache_str: extra.cache_str,
-        }
+        })
     }
 
     pub fn validate_assignment<'py>(
@@ -301,7 +307,7 @@ impl InternalValidator {
             Some(field_name.as_py_str().bind(py).clone()),
             self.self_instance.as_ref().map(|data| data.bind(py)),
         );
-        state.data = self.data.as_ref().map(|data| data.bind(py).clone());
+        state.set_data(self.data.as_ref().map(|data| data.bind(py).clone()));
         state.exactness = self.exactness;
         let result = self
             .validator
@@ -344,7 +350,7 @@ impl InternalValidator {
             self.field_name.as_ref().map(|name| name.bind(py).clone()),
             self.self_instance.as_ref().map(|data| data.bind(py)),
         );
-        state.data = self.data.as_ref().map(|data| data.bind(py).clone());
+        state.set_data(self.data.as_ref().map(|data| data.bind(py).clone()));
         state.exactness = self.exactness;
         state.fields_set_count = self.fields_set_count;
         let result = self.validator.validate(py, input, &mut state).map_err(|e| {

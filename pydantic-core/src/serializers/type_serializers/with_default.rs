@@ -75,7 +75,8 @@ impl TypeSerializer for WithDefaultSerializer {
             Ok(None)
         } else {
             self.default.default_value(
-                py, None, // Won't be used.
+                py,
+                || Ok(None), // Won't be used.
             )
         }
     }
