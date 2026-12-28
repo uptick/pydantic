@@ -14,6 +14,8 @@ use validators::ValBytesMode;
 #[macro_use]
 mod py_gc;
 
+#[cfg(feature = "alloc-stats")]
+mod alloc_stats;
 mod argument_markers;
 mod build_tools;
 mod common;
@@ -125,6 +127,10 @@ pub mod _pydantic_core {
         #[pymodule_export]
         use crate::schema_gather::{MissingDefinitionError, gather_schemas_for_cleaning};
     }
+
+    #[cfg(feature = "alloc-stats")]
+    #[pymodule_export]
+    use crate::alloc_stats::{_alloc_histogram, _alloc_stats};
 
     #[pymodule_init]
     fn module_init(m: &Bound<'_, PyModule>) -> PyResult<()> {

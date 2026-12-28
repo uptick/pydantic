@@ -55,6 +55,10 @@ indexmap = "2.14.0"
 name = "_pydantic_core"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# count the live heap bytes allocated by Rust, exposed as `_pydantic_core._alloc_stats()`
+alloc-stats = []
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
