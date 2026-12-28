@@ -19,7 +19,7 @@ from ..errors import PydanticUserError
 from . import _type_refs
 from ._namespace_utils import GlobalsNamespace, MappingNamespace
 from ._typing_extra import get_function_type_hints, signature_no_eval
-from ._utils import can_be_positional
+from ._utils import EMPTY_DICT, can_be_positional
 
 if TYPE_CHECKING:
     from ..fields import ComputedFieldInfo
@@ -518,6 +518,12 @@ class DecoratorInfos:
                         code='multiple-field-serializers',
                     )
                 seen.add(f_name)
+
+    def share_empty(self) -> None:
+        """Replace the empty dictionaries by a shared one, as most classes only have few kinds of decorators (if any)."""
+        for name in self.__slots__:
+            if not getattr(self, name):
+                setattr(self, name, EMPTY_DICT)
 
     def update_from_config(self, config_wrapper: ConfigWrapper) -> None:
         """Update the decorator infos from the configuration of the class they are attached to."""

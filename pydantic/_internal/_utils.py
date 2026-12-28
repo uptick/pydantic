@@ -328,6 +328,20 @@ else:
             raise AttributeError(f'{self.name!r} attribute of {owner.__name__!r} is class-only')
 
 
+class _EmptyDict(dict[Any, Any]):
+    """An empty dictionary that can't be mutated, as it is shared."""
+
+    def _raise(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError('This dictionary is shared between Pydantic models and cannot be mutated')
+
+    __setitem__ = __ior__ = setdefault = update = _raise
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return dict, ()
+
+
+EMPTY_DICT: dict[Any, Any] = _EmptyDict()
+
 Obj = TypeVar('Obj')
 
 

@@ -19,7 +19,7 @@ from pydantic import PydanticDeprecatedSince211
 from pydantic.errors import PydanticUserError
 
 from ..aliases import AliasGenerator
-from . import _generics, _typing_extra
+from . import _generics, _packed_fields, _typing_extra
 from ._config import ConfigWrapper
 from ._docs_extraction import extract_docstrings_from_cls
 from ._import_utils import import_cached_base_model, import_cached_field_info
@@ -124,7 +124,7 @@ def _check_protected_namespaces(
         if ns_violation:
             for b in bases:
                 if hasattr(b, ann_name):
-                    if not (issubclass(b, BaseModel) and ann_name in getattr(b, '__pydantic_fields__', {})):
+                    if not (issubclass(b, BaseModel) and ann_name in _packed_fields.field_names(b)):
                         raise ValueError(
                             f'Field {ann_name!r} conflicts with member {getattr(b, ann_name)}'
                             f' of protected namespace {protected_namespace!r}.'
@@ -313,8 +313,7 @@ def collect_model_fields(  # noqa: C901
     bases = cls.__bases__
     parent_fields_lookup: dict[str, FieldInfo] = {}
     for base in reversed(bases):
-        if model_fields := getattr(base, '__pydantic_fields__', None):
-            parent_fields_lookup.update(model_fields)
+        parent_fields_lookup.update(_packed_fields.peek_fields(base))
 
     type_hints = _typing_extra.get_model_type_hints(cls, ns_resolver=ns_resolver)
 
@@ -604,13 +603,14 @@ def rebuild_model_fields(
     """
     rebuilt_fields: dict[str, FieldInfo] = {}
     origin = cls.__pydantic_generic_metadata__['origin']
+    origin_fields = _packed_fields.peek_fields(origin) if origin is not None else {}
     with ns_resolver.push(cls):
         for f_name, field_info in cls.__pydantic_fields__.items():
             if field_info._complete:
                 rebuilt_fields[f_name] = field_info
             else:
                 annotation = field_info._original_annotation
-                if origin is not None and (origin_field := origin.__pydantic_fields__.get(f_name)) is not None:
+                if (origin_field := origin_fields.get(f_name)) is not None:
                     # For parametrized generic models, the stored annotation can mix names from the origin class
                     # and (forward) type arguments, which need to be evaluated in different namespaces. For instance:
                     #
@@ -670,6 +670,9 @@ def _recreate_field_info(
 
     if annotation is PydanticUndefined:
         annotation = field_info._original_annotation
+        if annotation is PydanticUndefined:
+            # The field comes from a non-generic parent, and was packed: there is no type variable to substitute.
+            return field_info
 
     existing_desc = field_info.description
     if lenient:

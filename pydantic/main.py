@@ -1116,7 +1116,10 @@ class BaseModel(metaclass=_model_construction.ModelMetaclass):
             # if None is returned from _setattr_handler, the attribute was set directly
             elif (setattr_handler := self._setattr_handler(name, value)) is not None:
                 setattr_handler(self, name, value)  # call here to not memo on possibly unknown fields
-                self.__pydantic_setattr_handlers__[name] = setattr_handler  # memoize the handler for faster access
+                handlers = type(self).__pydantic_setattr_handlers__
+                if not handlers:
+                    handlers = type(self).__pydantic_setattr_handlers__ = {}
+                handlers[name] = setattr_handler  # memoize the handler for faster access
 
         def _setattr_handler(self, name: str, value: Any) -> Callable[[BaseModel, str, Any], None] | None:
             """Get a handler for setting an attribute on the model instance.

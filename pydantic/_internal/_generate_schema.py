@@ -114,6 +114,7 @@ from ._import_utils import import_cached_base_model, import_cached_field_info
 from ._lazy_core_schema import existing_core_schema
 from ._mock_val_ser import MockCoreSchema
 from ._namespace_utils import NamespacesTuple, NsResolver
+from ._packed_fields import peek_fields
 from ._schema_gather import MissingDefinitionError, gather_schemas_for_cleaning
 from ._schema_generation_shared import CallbackGetCoreSchemaHandler
 from ._utils import lenient_issubclass, smart_deepcopy
@@ -907,7 +908,7 @@ class GenerateSchema:
                 core_config = self._config_wrapper.core_config(title=cls.__name__)
 
                 if cls.__pydantic_fields_complete__ or cls is BaseModel_:
-                    fields = getattr(cls, '__pydantic_fields__', {})
+                    fields = peek_fields(cls)
                     extra_info = getattr(cls, '__pydantic_extra_info__', None)
                 else:
                     if '__pydantic_fields__' not in cls.__dict__:

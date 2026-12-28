@@ -39,6 +39,7 @@ __all__ = 'Field', 'FieldInfo', 'PrivateAttr', 'computed_field'
 
 
 _Unset: Any = PydanticUndefined
+_NO_QUALIFIERS: frozenset[Qualifier] = frozenset()
 
 if sys.version_info >= (3, 13):
     import warnings
@@ -449,7 +450,7 @@ class FieldInfo(_repr.Representation):
             attributes_set.update({key: value for key, value in kwargs.items() if value is not _Unset})
 
         # Private attributes:
-        self._qualifiers: set[Qualifier] = set()
+        self._qualifiers: set[Qualifier] | frozenset[Qualifier] = _NO_QUALIFIERS
         # Used to rebuild FieldInfo instances:
         self._complete = True
         self._original_annotation: Any = PydanticUndefined
@@ -543,7 +544,7 @@ class FieldInfo(_repr.Representation):
         if final:
             attr_overrides['frozen'] = True
         field_info = FieldInfo._construct(metadata, **attr_overrides)
-        field_info._qualifiers = inspected_ann.qualifiers
+        field_info._qualifiers = inspected_ann.qualifiers or _NO_QUALIFIERS
         field_info._final = True
         return field_info
 
@@ -644,7 +645,7 @@ class FieldInfo(_repr.Representation):
         field_info = FieldInfo._construct(
             prepend_metadata + metadata if prepend_metadata is not None else metadata, **attr_overrides
         )
-        field_info._qualifiers = inspected_ann.qualifiers
+        field_info._qualifiers = inspected_ann.qualifiers or _NO_QUALIFIERS
         field_info._final = True
         return field_info
 

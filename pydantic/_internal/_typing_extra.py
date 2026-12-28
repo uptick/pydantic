@@ -20,13 +20,13 @@ from typing_inspection.introspection import is_union_origin
 from pydantic.version import version_short
 
 from ._namespace_utils import GlobalsNamespace, MappingNamespace, NsResolver, get_module_ns_of
+from ._packed_fields import own_field_annotations
 
 if sys.version_info >= (3, 14):
     import annotationlib
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
-    from pydantic.fields import FieldInfo
 
 # As per https://typing-extensions.readthedocs.io/en/latest/#runtime-use-of-types,
 # always check for both `typing` and `typing_extensions` variants of a typing construct.
@@ -261,7 +261,7 @@ def get_model_type_hints(
             continue
 
         with ns_resolver.push(base):
-            base_model_fields: dict[str, FieldInfo] | None = base.__dict__.get('__pydantic_fields__')
+            base_model_fields = own_field_annotations(base)
 
             for name, value in ann.items():
                 if name.startswith('_'):
@@ -286,7 +286,7 @@ def get_model_type_hints(
                         # copying the `FieldInfo` instance from it anyway if we need to.
                         # We use the `annotation` attribute here, but in reality could put anything here,
                         # As we are guaranteed to not make use of it:
-                        hints[name] = (base_model_fields[name].annotation, True)
+                        hints[name] = (base_model_fields[name], True)
                     else:
                         globalns, localns = ns_resolver.types_namespace
 
